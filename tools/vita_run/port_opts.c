@@ -132,7 +132,10 @@ uint64_t f_2aaa040(uint32_t esp, uint32_t ecx, uint32_t edx) {
     return orig_2aaa040(esp, ecx, edx);
 }
 void vr_opt_init(void) {
-    load(); font_scan("app0:fuentes"); font_scan("ux0:data/faetactics/fuentes");
+    load();
+    for (int i = 0; i < 4; i++) { static const char *const N[] = {"SISTEMA NEGRITA", "SISTEMA NORMAL", "SISTEMA ESTRECHA", "SISTEMA REMATES"};
+        snprintf(fonts[nfont].path, sizeof fonts[0].path, "sys:%d", i); snprintf(fonts[nfont].name, sizeof fonts[0].name, "%s", N[i]); nfont++; }
+    font_scan("app0:fuentes"); font_scan("ux0:data/faetactics/fuentes");
     for (int i = 0; i < nfont; i++) if (font_want[0] && !strcmp(fonts[i].name, font_want)) { font = i + 1; font_apply(); }
     text();
 }

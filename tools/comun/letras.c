@@ -5,6 +5,7 @@
 #include "letras.h"
 #define TAKE 32768
 static uint8_t *T; static uint32_t nT, cmap, loca, glyf, locl, ngl;   /* el .ttf */
+static le_raster R;
 static float cap_u;                                                   /* alto de la H en unidades del .ttf */
 static struct { uint32_t page, sx, sy, n; float em; uint8_t *g; } F[8]; static int nF, loaded;
 static uint32_t B(uint32_t o) { return o < nT ? T[o] : 0; }
@@ -91,8 +92,14 @@ static void load(vw_file *v) {  /* bloque FONT: letra, x, y, ancho, alto, avance
         F[nF].page = t[10]; F[nF].sx = t[0]; F[nF].sy = t[1]; F[nF].n = k; F[nF].em = fabsf(em) * 4 / 3; F[nF].g = g; nF++;
     }
 }
+int le_set_raster(vw_file *v, le_raster r) {
+    free(T); T = NULL; nT = 0; R = r; if (!r) return 0;
+    if (!loaded) load(v);
+    if (!nF) { R = NULL; return -2; }
+    return 0;
+}
 int le_set(vw_file *v, uint8_t *ttf, uint32_t n) {
-    free(T); T = NULL; nT = 0; if (!ttf) return 0;
+    free(T); T = NULL; nT = 0; R = NULL; if (!ttf) return 0;
     if (!loaded) load(v);
     if (!sg && !(sg = malloc(TAKE * sizeof *sg))) { free(ttf); return -1; }
     T = ttf; nT = n; loca = table("loca"); glyf = table("glyf"); uint32_t c = table("cmap"), hd = table("head"), mx = table("maxp"); locl = U(hd + 50); ngl = U(mx + 4); cmap = 0;
@@ -103,12 +110,23 @@ int le_set(vw_file *v, uint8_t *ttf, uint32_t n) {
     }
     free(T); T = NULL; nT = 0; return -2;
 }
-int le_page(uint32_t page) { if (T) for (int i = 0; i < nF; i++) if (F[i].page == page) return 1; return 0; }
+int le_page(uint32_t page) { if (T || R) for (int i = 0; i < nF; i++) if (F[i].page == page) return 1; return 0; }
 void le_tile(uint32_t page, int x0, int y0, uint32_t *px, uint32_t pitch, int side) {
     static float A[(128 + 2) * 96]; static const float id[6] = {1, 0, 0, 1, 0, 0};
-    if (T) for (int f = 0; f < nF; f++) if (F[f].page == page) for (uint32_t i = 0; i < F[f].n; i++) {
+    static uint8_t bm[128 * 96];
+    if (T || R) for (int f = 0; f < nF; f++) if (F[f].page == page) for (uint32_t i = 0; i < F[f].n; i++) {
         uint16_t g[5]; memcpy(g, F[f].g + 16 * i, 10); int gx = (int)F[f].sx + g[1] - x0, gy = (int)F[f].sy + g[2] - y0, w = g[3], h = g[4];
         if (gx >= side || gy >= side || gx + w <= 0 || gy + h <= 0 || w > 128 || h > 96 || g[0] <= ' ') continue;
+        if (R) {
+            int bw = 0, bh = 0, top = 0; if (R(g[0], .733f * F[f].em, bm, 128, 96, &bw, &bh, &top) || bw <= 0 || bh <= 0 || bw > 128 || bh > 96) continue;
+            const int dw = bw < w ? bw : w, ox = (w - dw) / 2, oy = (int)floorf(1.151f * F[f].em + .5f) - top;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int X = gx + x, Y = gy + y; if (X < 0 || Y < 0 || X >= side || Y >= side) continue;
+                uint32_t a = 0; int i = x - ox, j = y - oy; if (i >= 0 && i < dw && j >= 0 && j < bh) a = bm[j * 128 + i * bw / dw];
+                px[(uint32_t)Y * pitch + (uint32_t)X] = 0xFFFFFFu | a << 24;
+            }
+            continue;
+        }
         uint32_t k = glyph(g[0]); if (!k) continue;
         nsg = 0; outline(k, id, 0); if (!nsg) continue;
         float lo = 1e9f, hi = -1e9f; for (int s = 0; s < nsg; s++) { lo = fminf(lo, sg[s][0]); hi = fmaxf(hi, sg[s][0]); } if (hi <= lo) continue;

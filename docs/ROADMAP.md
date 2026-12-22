@@ -23,8 +23,10 @@
 - 🖥️ Sonido: el mezclador recibe los sonidos y no se queda sin datos (~35 µs por bloque de 11,6 ms). ⬜ Oírlo: nadie lo ha escuchado todavía.
 - 🖥️ Cargar una partida de PC copiada a `home/`. ⬜ Botones reales, pantalla táctil como ratón, guardar.
 - 🖥️ Menú MODS como en Valdis Story (visto en Vita3K): toque de SELECT, juego en pausa, FPS, letra, panel trasero; TRUCOS (SELECT + L + R) con el contador. ⬜ En la consola.
-- ⬜ Del menú de Valdis faltan: las 4 letras del sistema (guía 14), iconos de botones de Vita, idioma. Trucos de juego: sin hacer.
-- ⬜ Visto una vez en Vita3K: el cursor del título salió como un cuadro oscuro; no se repitió.
+- 🖥️ Botones de PlayStation: el mando se presenta como DualShock 4 y el juego usa sus propios dibujos (visto en el arnés del PC).
+- ⬜ 4 letras del sistema (scePvf): compilan; la colocación se probó con recuadros en Vita3K. El dibujo de las letras NO se ha visto (el emulador no tiene las fuentes de la Vita).
+- ⬜ Del menú de Valdis faltan: idioma y trucos de juego.
+- ⬜ FALLO abierto (Vita3K): en algunas ejecuciones sale un cuadro azul oscuro a la derecha del botón del título, junto al cursor, y se queda toda la partida (azul como el fondo del primer logo). Causa sin encontrar; mirar si pasa en la consola.
 - 🖥️ Guardar al volver al mapa y volver a cargar, comprobado en PC.
 - 🖥️ Letras: las 15 del paquete común se dibujan bien sobre las páginas de letras del juego. ⬜ Verlas en la Vita. ⬜ Las letras del sistema de la Vita (scePvf) no están.
 
