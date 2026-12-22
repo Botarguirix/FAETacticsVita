@@ -11,16 +11,19 @@ static void *al(void *u, ScePvfU32 n) { (void)u; return malloc(n); }
 static void *re(void *u, void *p, ScePvfU32 n) { (void)u; return realloc(p, n); }
 static void fr(void *u, void *p) { (void)u; free(p); }
 
+/* alto sobre la linea base: bitmapTop y, si viene a cero, el de las medidas del dibujo */
+static int alto(const ScePvfCharInfo *ci) { return ci->bitmapTop > 0 ? (int)ci->bitmapTop : (int)((ci->glyphMetrics.horizontalBearingY64 + 63) >> 6); }
 static int raster(uint32_t c, float cap, uint8_t *a, int maxw, int maxh, int *w, int *h, int *top) {
     float want = cap * 64.f / cap_ref; ScePvfCharInfo ci;
     if (want != size) { if (scePvfSetCharSize(fnt, want, want)) return -1; size = want; }
     if (!scePvfIsElement(fnt, (ScePvfCharCode)c) || scePvfGetCharInfo(fnt, (ScePvfCharCode)c, &ci)) return -1;
-    int bw = (int)ci.bitmapWidth, bh = (int)ci.bitmapHeight; if (bw <= 0 || bh <= 0 || bw > maxw || bh > maxh) return -1;
+    /* en la consola los campos bitmap* vienen a cero: el tamano sale de las medidas (en 64avos) */
+    int bw = ci.bitmapWidth ? (int)ci.bitmapWidth : (int)((ci.glyphMetrics.width64 + 63) >> 6), bh = ci.bitmapHeight ? (int)ci.bitmapHeight : (int)((ci.glyphMetrics.height64 + 63) >> 6); if (bw <= 0 || bh <= 0 || bw > maxw || bh > maxh) return -1;
     memset(a, 0, (size_t)maxw * (size_t)bh);
     ScePvfUserImageBufferRec img = { SCE_PVF_USERIMAGE_DIRECT8, -ci.glyphMetrics.horizontalBearingX64, ci.glyphMetrics.horizontalBearingY64,
                                      { (ScePvfU16)maxw, (ScePvfU16)bh }, (ScePvfU16)maxw, 0, a };
     if (scePvfGetCharGlyphImage(fnt, (ScePvfCharCode)c, &img)) return -1;
-    *w = bw; *h = bh; *top = ci.bitmapTop; return 0;
+    *w = bw; *h = bh; *top = alto(&ci); return 0;
 }
 
 int vr_sysfont(vw_file *v, int k) {   /* k: 0 negrita, 1 normal, 2 estrecha, 3 con remates. 0 si quedo puesta */
@@ -39,7 +42,7 @@ int vr_sysfont(vw_file *v, int k) {   /* k: 0 negrita, 1 normal, 2 estrecha, 3 c
     fnt = scePvfOpen(lib, i, SCE_PVF_FILEBASEDSTREAM, &e); if (!fnt || e) { vr_log("letra del sistema %d: %08x\n", k, (unsigned)e); fnt = NULL; return -1; }
     ScePvfCharInfo ci; memset(&ci, 0, sizeof ci); size = 0;
     const int es = scePvfSetCharSize(fnt, 64.f, 64.f), ei = es ? 0 : scePvfGetCharInfo(fnt, 'H', &ci);
-    if (es || ei || ci.bitmapTop <= 0) { vr_log("letra del sistema %d: tam %08x, H %08x, alto %d\n", k, (unsigned)es, (unsigned)ei, (int)ci.bitmapTop); return -1; }
-    cap_ref = (float)ci.bitmapTop;
+    if (es || ei || alto(&ci) <= 0) { vr_log("letra del sistema %d: tam %08x, H %08x, alto %d\n", k, (unsigned)es, (unsigned)ei, alto(&ci)); return -1; }
+    cap_ref = (float)alto(&ci);
     return le_set_raster(v, raster);
 }
