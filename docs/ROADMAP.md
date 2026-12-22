@@ -62,3 +62,8 @@ El juego **no se ha ejecutado todavía en una Vita**. Lo que pasó al instalar c
 
 Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactics/fae.vpk` y copiar `data.win` por USB o FTP.
 - 🖥️ Combate largo en el arnés del PC: 33 rondas, unos 84 000 fotogramas, sin fallos y memoria del juego estable (7,9 MiB). ⬜ Terminar un combate (ganar o perder): el guion de botones no lo consigue.
+
+## Segunda prueba en consola (22-12, Vita .74)
+- ✅ VPK instalado manejando VitaShell a distancia (abrir, ✕ sobre el VPK, aceptar): `eboot.bin` de la consola con el mismo tamaño que el compilado. `app install` del agente no se volvió a usar.
+- ⬜ `data.win`: por FTP se cortó a los 797 MB (VitaShell quedó cerrado). Con `fs upload` llegaron los 1031 MB a tramos, pero la verificación final sale «Denied by file policy» con la carpeta aprobada; el archivo no quedó en la consola. El juego no se ha arrancado.
+- Para retomar: repetir el mismo `fs upload` (guarda el avance) o copiarlo por FTP o USB; `--skip-hash` está documentado para archivos grandes y no se ha probado.
