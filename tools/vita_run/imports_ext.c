@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <psp2/ctrl.h>
+#include <psp2/touch.h>
 #include "vr.h"
 
 #define EXT_BASE 0xFFD00000u
@@ -65,21 +66,38 @@ static uint16_t pad_script(void) {
     uint32_t b = 0, now = vr_gfx_frame(); for (const char *e = t; e && *e; e = strchr(e, ',') ? strchr(e, ',') + 1 : NULL) { unsigned at = 0, k = 0, d = 6; sscanf(e, "%u:%x:%u", &at, &k, &d); if (at > now) break; if (now < at + d) b |= k; }
     return (uint16_t)b;
 }
+static const struct { uint32_t vita; uint16_t x; } PADS[] = {
+    {SCE_CTRL_UP, 0x0001}, {SCE_CTRL_DOWN, 0x0002}, {SCE_CTRL_LEFT, 0x0004}, {SCE_CTRL_RIGHT, 0x0008},
+    {SCE_CTRL_START, 0x0010}, {SCE_CTRL_SELECT, 0x0020}, {SCE_CTRL_LTRIGGER, 0x0100},
+    {SCE_CTRL_CROSS, 0x1000}, {SCE_CTRL_CIRCLE, 0x2000}, {SCE_CTRL_SQUARE, 0x4000}, {SCE_CTRL_TRIANGLE, 0x8000}};
+/* mando.txt: bits de XInput que no son botones de la Vita se pasan tal cual */
+static uint32_t pad_vita(SceCtrlData *c, uint16_t *rest) {
+    static int mode; if (!mode) { mode = 1; sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); }
+    memset(c, 0, sizeof *c); c->lx = c->ly = c->rx = c->ry = 128; sceCtrlPeekBufferPositive(0, c, 1);
+    uint16_t s = pad_script(); uint32_t v = c->buttons;
+    for (unsigned i = 0; i < sizeof PADS / sizeof PADS[0]; i++) if (s & PADS[i].x) { v |= PADS[i].vita; s &= (uint16_t)~PADS[i].x; }
+    if (s & 0x0400) { v |= SCE_CTRL_RTRIGGER; s &= (uint16_t)~0x0400; }  /* R fisico, solo en mando.txt */
+    *rest = s; return v;
+}
+uint32_t vr_pad_buttons(void) { SceCtrlData c; uint16_t r; return pad_vita(&c, &r); }
+/* panel trasero: izquierda LT, derecha RB */
+static void rear(uint16_t *b, uint8_t *lt) {
+    extern int vr_rear_mode(void); const int m = vr_rear_mode(); if (m == 2) return;
+    static int on; if (!on) { on = 1; sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); }
+    SceTouchData t; memset(&t, 0, sizeof t); if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) < 0) return;
+    for (unsigned i = 0; i < t.reportNum && i < 6; i++) {
+        const int x = t.report[i].x, y = t.report[i].y;
+        if (m == 0 && (y > 400 || (x > 720 && x < 1200))) continue;  /* solo arriba, con hueco en el centro */
+        if (x < 960) *lt = 255; else *b |= 0x0200;
+    }
+}
 static void pad_read(uint8_t g[12]) {
-    static const struct { uint32_t vita; uint16_t x; } B[] = {
-        {SCE_CTRL_UP, 0x0001}, {SCE_CTRL_DOWN, 0x0002}, {SCE_CTRL_LEFT, 0x0004}, {SCE_CTRL_RIGHT, 0x0008},
-        {SCE_CTRL_START, 0x0010}, {SCE_CTRL_SELECT, 0x0020}, {SCE_CTRL_LTRIGGER, 0x0100},
-        {SCE_CTRL_CROSS, 0x1000}, {SCE_CTRL_CIRCLE, 0x2000}, {SCE_CTRL_SQUARE, 0x4000}, {SCE_CTRL_TRIANGLE, 0x8000}};
-    static int mode;
-    if (!mode) { mode = 1; sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); }
-    SceCtrlData c; memset(&c, 0, sizeof c); c.lx = c.ly = c.rx = c.ry = 128;
-    sceCtrlPeekBufferPositive(0, &c, 1);
-    uint16_t b = pad_script(); uint32_t v = c.buttons;  /* mando.txt tambien maneja el menu MODS */
-    for (unsigned i = 0; i < sizeof B / sizeof B[0]; i++) if (b & B[i].x) v |= B[i].vita;
-    { extern int vr_opt_pad(uint32_t); if (vr_opt_pad(v)) { memset(g, 0, 12); return; } }
-    for (unsigned i = 0; i < sizeof B / sizeof B[0]; i++) if (c.buttons & B[i].vita) b |= B[i].x;
+    SceCtrlData c; uint16_t b; uint32_t v = pad_vita(&c, &b);
+    { extern int vr_opt_pad(uint32_t *); if (vr_opt_pad(&v)) { memset(g, 0, 12); return; } }
+    for (unsigned i = 0; i < sizeof PADS / sizeof PADS[0]; i++) if (v & PADS[i].vita) b |= PADS[i].x;
+    uint8_t lt = 0; rear(&b, &lt);
     int16_t s[4] = {axis(c.lx, 0), axis(c.ly, 1), axis(c.rx, 0), axis(c.ry, 1)};
-    memcpy(g, &b, 2); g[2] = 0; g[3] = c.buttons & SCE_CTRL_RTRIGGER ? 255 : 0; memcpy(g + 4, s, 8);
+    memcpy(g, &b, 2); g[2] = lt; g[3] = v & SCE_CTRL_RTRIGGER ? 255 : 0; memcpy(g + 4, s, 8);
     static uint32_t last; if (c.buttons != last) { static int n; last = c.buttons; if (n++ < 60) vr_log("  botones %08x\n", (unsigned)last); }
 }
 static uint64_t xinput_get_state(uint32_t esp) {
