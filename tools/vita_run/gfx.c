@@ -145,12 +145,15 @@ int vr_gfx_cache_open(const char *path) {  /* 1 si el archivo de losetas vale pa
 }
 /* letra elegida en MODS (port_opts.c): se lee aqui, en el hilo de dibujo, y las losetas con letras se vuelven a cargar */
 char vr_font_path[160]; volatile int vr_font_ver;   /* ruta vacia: la original */
+int vr_sysfont(vw_file *v, int k);   /* letras_sys.c */
 static void font_check(void) {
     static int ver; if (ver == vr_font_ver || !pages) return;
     ver = vr_font_ver; uint8_t *b = NULL; int n = 0;
-    if (vr_font_path[0]) { SceUID f = sceIoOpen(vr_font_path, SCE_O_RDONLY, 0); if (f >= 0) { n = (int)sceIoLseek(f, 0, SCE_SEEK_END); if (n > 0 && n <= 2 << 20 && (b = malloc((size_t)n)) && sceIoPread(f, b, (SceSize)n, 0) != n) { free(b); b = NULL; } sceIoClose(f); } }
+    int sys = !strncmp(vr_font_path, "sys:", 4) ? vr_font_path[4] - '0' : -1;
+    if (sys < 0 && vr_font_path[0]) { SceUID f = sceIoOpen(vr_font_path, SCE_O_RDONLY, 0); if (f >= 0) { n = (int)sceIoLseek(f, 0, SCE_SEEK_END); if (n > 0 && n <= 2 << 20 && (b = malloc((size_t)n)) && sceIoPread(f, b, (SceSize)n, 0) != n) { free(b); b = NULL; } sceIoClose(f); } }
     static uint8_t was[256]; for (uint32_t p = 0; p < hd.npag && p < 256; p++) was[p] = (uint8_t)le_page(p);
-    int e = le_set(&vd_file, b, b ? (uint32_t)n : 0); vr_log("letra %s: %d (%d bytes)\n", vr_font_path[0] ? vr_font_path : "original", e, n);
+    int e = sys >= 0 ? vr_sysfont(&vd_file, sys) : le_set(&vd_file, b, b ? (uint32_t)n : 0);
+    if (sys >= 0 && e) le_set(&vd_file, NULL, 0); vr_log("letra %s: %d (%d bytes)\n", vr_font_path[0] ? vr_font_path : "original", e, n);
     glFinish();
     for (uint32_t p = 0; p < hd.npag && p < 256; p++) if (was[p] || le_page(p)) for (uint32_t i = 0; i < pages[p].cols * pages[p].rows; i++) { int s = where[pages[p].first + i]; if (s > 0) { slots[s].tile = -1; where[pages[p].first + i] = -1; } }
 }

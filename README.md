@@ -33,6 +33,8 @@ Las partidas se guardan en `ux0:data/faetactics/home/`. Puedes añadir tus propi
 | SELECT (toque corto) | Menú MODS: FPS, letra y panel trasero. El juego queda en pausa |
 | SELECT mantenido | El SELECT del juego (guía rápida) |
 | SELECT + L + R | Menú TRUCOS (mostrar rendimiento) |
+
+Los botones se ven en pantalla con los símbolos de PlayStation. En MODS, la letra puede ser la original, una de cuatro del sistema de la Vita o una de las 15 incluidas.
 | Panel trasero | Arriba: izquierda LT, derecha RB |
 
 ## Compilar
