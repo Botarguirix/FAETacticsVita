@@ -1,0 +1,48 @@
+# Hoja de ruta
+
+✅ visto en una PS Vita · 🖥️ comprobado solo en PC (el juego traducido en Windows, o el VPK en el emulador Vita3K) · ⬜ sin probar o sin hacer
+
+**Todavía no se ha usado ninguna Vita con este port: no hay ningún ✅.**
+
+## 1. Código del juego
+- 🖥️ Traducir el `.exe` a C: 14 440 funciones y 9,5 millones de instrucciones; 77 sin traducir (0,0008 %), ninguna encontrada al jugar.
+- 🖥️ El juego traducido arranca, muestra logos y título, carga una partida, abre el mapa y el equipo, y entra en un combate con diálogos, turnos y movimiento. Partida más larga: 5 700 fotogramas seguidos sin fallos.
+- 🖥️ Partida nueva: elección de ranura e introducción.
+- ⬜ Terminar un combate, tiendas, jefes, final. ⬜ Idiomas distintos del inglés.
+
+## 2. Datos originales, sin convertir en el PC
+- 🖥️ `data.win` virtual: el motor lee 2,2 MiB en lugar de 983. El combate de arriba se jugó así.
+- 🖥️ Losetas de textura sin pérdida: 216 203 264 píxeles comparados, 0 distintos.
+- 🖥️ Corte de triángulos por loseta: 800 000 puntos, 0 fallos.
+- 🖥️ Los 8 shaders y los 157 sonidos se encuentran en `data.win`.
+- 🖥️ El VPK prepara la caché él solo con los archivos originales: 115 MiB (14 s en Vita3K; en la consola tardará más). ⬜ Tiempo real.
+
+## 3. Capa de la Vita
+- 🖥️ Compila entera; las 253 funciones de Windows que pide el juego tienen sustituto.
+- 🖥️ Imagen: Direct3D 11 → vitaGL, atlas de 4096×4096. Logos, título, carga y combate iguales que en Windows.
+- 🖥️ Sonido: el mezclador recibe los sonidos y no se queda sin datos (~35 µs por bloque de 11,6 ms). ⬜ Oírlo: nadie lo ha escuchado todavía.
+- 🖥️ Cargar una partida de PC copiada a `home/`. ⬜ Botones reales, pantalla táctil como ratón, guardar.
+- ⬜ Menú MODS: límite de FPS, contador y letra.
+- 🖥️ Letras: las 15 del paquete común se dibujan bien sobre las páginas de letras del juego. ⬜ Verlas en la Vita. ⬜ Las letras del sistema de la Vita (scePvf) no están.
+
+## 4. VPK
+- 🖥️ VPK personal de 30 MiB: se instala y arranca en Vita3K, carga una partida y llega al combate.
+- Memoria: código 77 MiB; el heap del juego usa 17 MiB dentro del hueco del `.exe`; atlas de texturas 64 MiB de VRAM. ⬜ Medir en la consola.
+
+## Rendimiento: el riesgo principal
+Medido **en el emulador**, que no equivale a una Vita:
+- 🖥️ Título y menús: 60 FPS.
+- 🖥️ Combate: **unos 13 a 24 dibujos por segundo**, `[CPU-bound]`. Cada paso de lógica cuesta ~17 ms (`terrain`, `unit`) y las pantallas con mucho texto, ~30 ms por dibujo (`draw_highlight_text_script`). La parte gráfica gasta menos de 5 ms.
+- 🖥️ `string_char_at` nativa: 5,7 millones de respuestas iguales a las del motor; ahorra ~10 % en la línea más cara.
+- ⬜ Medir en una Vita y, con esos datos, pasar a código nativo lo más caro del texto y del terreno.
+
+## 5. Primera prueba en la consola
+1. ⬜ Arranque y preparación de texturas.
+2. ⬜ Título y menús: imagen, letras, mando.
+3. ⬜ Combate: FPS a 444 y 500 MHz, RAM (< 381 MiB) y VRAM (< 112 MiB).
+4. ⬜ Sonido y música; menos de 1 ms por fotograma.
+5. ⬜ Guardar, cerrar y volver a cargar.
+
+## Diferencias conocidas con el original
+- **Sin Steam**: no hay logros. El juego se cierra si Steam no responde, así que se le contesta que está iniciado pero sin estadísticas (`tools/comun/sin_steam.c`).
+- El teclado del PC no se usa; se juega con mando o tocando la pantalla.

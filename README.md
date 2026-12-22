@@ -1,2 +1,70 @@
-# FAETacticsVita
-Port de la Precuela de Valdis Story a PSVITA
+# FAETACTICSVITA
+
+**Español** · [English](#english)
+
+Port no oficial de **Fae Tactics** (Steam) para PS Vita, hecho con ayuda de una IA (Claude).
+
+> **Estado: experimental.** En el PC y en el emulador Vita3K arranca, carga partidas y entra en combate, pero en el emulador el combate va lento (unos 13–24 FPS). **Aún no se ha probado en ninguna PS Vita**: no se sabe si arranca ni a cuántos FPS va. Lista completa en la [hoja de ruta](docs/ROADMAP.md).
+> Aquí **no hay nada del juego**: ni datos, ni código traducido, ni VPK. Hace falta tu copia de Steam (App ID 995980, build 6640916).
+
+## Cómo funciona
+El juego es de GameMaker compilado a código nativo de Windows (YYC). Las herramientas de este repositorio traducen ese código x86 a C en tu PC, lo compilan para la Vita y lo unen a una capa que sustituye a Windows, Direct3D 11 y el sonido. El resultado es un VPK **personal**: contiene código derivado del juego y no se puede compartir.
+
+Los archivos del juego se copian **tal cual** desde Steam. La Vita lee el `data.win` original de 983 MiB sin cargarlo entero, y en el primer arranque prepara una caché de texturas (~115 MiB) en la tarjeta.
+
+## Instalar
+1. Compila tu VPK (abajo) e instálalo con VitaShell. En la consola hace falta `libshacccg.suprx`.
+2. Copia los 5 archivos de la carpeta de Steam a `ux0:data/faetactics/`:
+   `data.win`, `fae_tactics.exe`, `music_doro_boss.ogg`, `options.ini`, `steam_api.dll`.
+3. Deja al menos 200 MiB libres. El primer arranque tarda más: prepara las texturas y los shaders.
+
+Las partidas se guardan en `ux0:data/faetactics/home/`. Puedes añadir tus propias letras `.ttf` en `ux0:data/faetactics/fuentes/`.
+
+## Controles
+![Controles](docs/controls.png)
+
+| Vita | Juego |
+|---|---|
+| Stick izquierdo / cruceta | Mover |
+| ✕ ○ □ △ | A, B, X, Y del mando |
+| L / R | LB / RT |
+| START / SELECT | Start / Back |
+| Tocar la pantalla | Ratón: un dedo, botón izquierdo; dos dedos, botón derecho |
+| SELECT + START | Menú MODS (límite de FPS, contador y letra) |
+
+## Compilar
+Windows con MSYS2 y WSL (Ubuntu) con [VitaSDK](https://vitasdk.org) y las fuentes de [vitaGL](https://github.com/Rinnegatamante/vitaGL). En WSL, copia `fae_tactics.exe` a `~/fae/fae.exe` y:
+
+```bash
+bash tools/dis_all.sh          # desensamblar el .exe
+bash tools/prep.sh             # delimitar funciones
+bash tools/build_all.sh 4      # traducir a C y compilar para ARM (largo)
+bash tools/vita_run/vitagl.sh  # vitaGL privada
+bash tools/vita_run/build.sh   # enlazar y hacer el VPK
+```
+`tools/vita_run/gen_com.py` (en Windows) genera antes las tablas de Direct3D. Detalles en `docs/`.
+
+## Documentos
+[Viabilidad](docs/VIABILIDAD.md) · [Hoja de ruta](docs/ROADMAP.md) · [Pruebas](docs/TESTING.md)
+
+## Licencias de terceros
+Letras de `fuentes/`: SIL Open Font License 1.1, avisos y texto en [LICENCIAS.txt](fuentes/LICENCIAS.txt). `stb_vorbis` (Sean Barrett): dominio público o MIT, texto en el propio archivo.
+
+## Aviso legal
+Proyecto de aficionados sin relación con Endlessfluff Games ni Humble Games. Fae Tactics es de sus dueños. Compra el juego.
+
+---
+
+## English
+Unofficial **Fae Tactics** (Steam) port for PS Vita, made with the help of an AI (Claude).
+
+> **Status: experimental.** On PC and in the Vita3K emulator it boots, loads saves and enters battles, but battles run slowly in the emulator (about 13–24 FPS). **It has not been tested on any PS Vita yet**: whether it boots, and at what frame rate, is unknown.
+> **Nothing from the game is included**: no data, no translated code, no VPK. You need your own Steam copy (App ID 995980, build 6640916).
+
+**How it works.** The game is a GameMaker title compiled to native Windows code (YYC). These tools translate that x86 code to C on your PC, build it for the Vita and link it with a layer that replaces Windows, Direct3D 11 and audio. The resulting VPK is **personal**: it contains code derived from the game and must not be shared. Game files are copied **unmodified** from Steam; the Vita reads the original 983 MiB `data.win` in place and builds a texture cache (~115 MiB) on first run.
+
+**Install.** Build your VPK (see *Compilar*), install it with VitaShell (needs `libshacccg.suprx`), and copy `data.win`, `fae_tactics.exe`, `music_doro_boss.ogg`, `options.ini` and `steam_api.dll` to `ux0:data/faetactics/`. Keep 200 MiB free. The first run is slower.
+
+**Controls.** Left stick / d-pad: move · ✕ ○ □ △: A, B, X, Y · L / R: LB / RT · START / SELECT: Start / Back · Touch: mouse (one finger left button, two fingers right) · SELECT + START: MODS menu (FPS limit, counter, font).
+
+**Legal.** Fan project, not affiliated with Endlessfluff Games or Humble Games. Buy the game.
