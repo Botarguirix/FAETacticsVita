@@ -483,7 +483,7 @@ static GLuint ui_tex(int w, int h, const void *px) {
 /* menus y contador del port (port_opts.c). Menu abierto: la ultima imagen del juego, oscurecida, y un panel centrado */
 static void ui_draw(void) {
     extern char vr_ui_text[400]; extern volatile int vr_ui_ver; extern int vr_menu_open(void);
-    static int ver, menu_; static GLuint tex, snap, shade; static uint32_t px[320 * 96]; static int tw, th;
+    static int ver, menu_; static GLuint tex, snap, shade; static uint32_t px[320 * 128]; static int tw, th;
     const int menu = vr_menu_open();
     if (!menu) menu_ = 0;
     else if (!menu_) {  /* primera vez: guardar la imagen que hay */
@@ -494,18 +494,18 @@ static void ui_draw(void) {
     if (!tex || ver != vr_ui_ver) {
         ver = vr_ui_ver; memset(px, 0, sizeof px); int x = 0, y = 0, wide = 0;
         for (const char *c = vr_ui_text; *c; c++) { if (*c == '\n') { x = 0; y += 10; } else if ((x += 6) > wide) wide = x; }
-        tw = wide + 8; th = y + 15; if (tw > 320) tw = 320; if (th > 96) th = 96;
+        tw = wide + 8; th = y + 15; if (tw > 320) tw = 320; if (th > 128) th = 128;
         for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) px[j * 320 + i] = menu ? 0xF0301820u : 0xB0000000u;
         x = 4; y = 4; const char *line = vr_ui_text;
         for (const char *c = vr_ui_text; *c; c++) {
             if (*c == '\n') { x = 4; y += 10; line = c + 1; continue; }
             const uint32_t col = *line == '>' ? 0xFF40E0FFu : 0xFFFFFFFFu;  /* la opcion elegida, en amarillo */
-            int k = *c - ' '; if (k >= 0 && k < 59 && x + 5 < 320 && y + 7 < 96) for (int i = 0; i < 5; i++) for (int j = 0; j < 7; j++) if (FONT[k][i] >> j & 1) px[(y + j) * 320 + x + i] = col;
+            int k = *c - ' '; if (k >= 0 && k < 59 && x + 5 < 320 && y + 7 < 128) for (int i = 0; i < 5; i++) for (int j = 0; j < 7; j++) if (FONT[k][i] >> j & 1) px[(y + j) * 320 + x + i] = col;
             x += 6;
         }
-        if (!tex) tex = ui_tex(320, 96, px); else { glBindTexture(GL_TEXTURE_2D, tex); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 96, GL_RGBA, GL_UNSIGNED_BYTE, px); }
+        if (!tex) tex = ui_tex(320, 128, px); else { glBindTexture(GL_TEXTURE_2D, tex); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 128, GL_RGBA, GL_UNSIGNED_BYTE, px); }
     }
-    const int k = menu ? 3 : 2, w = 320 * k, h = 96 * k;  /* el resto de la textura es transparente */
+    const int k = menu ? 3 : 2, w = 320 * k, h = 128 * k;  /* el resto de la textura es transparente */
     if (menu) { if (!shade) { const uint32_t d = 0x90000000u; shade = ui_tex(1, 1, &d); } ui_quad(shade, 0, 0, 960, SCREEN_H, 0); ui_quad(tex, (960 - tw * k) / 2, (SCREEN_H - th * k) / 2, w, h, 0); }
     else ui_quad(tex, 8, 6, w, h, 0);
 }

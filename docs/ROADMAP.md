@@ -67,3 +67,11 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ✅ VPK instalado manejando VitaShell a distancia (abrir, ✕ sobre el VPK, aceptar): `eboot.bin` de la consola con el mismo tamaño que el compilado. `app install` del agente no se volvió a usar.
 - ⬜ `data.win`: por FTP se cortó a los 797 MB (VitaShell quedó cerrado). Con `fs upload` llegaron los 1031 MB a tramos, pero la verificación final sale «Denied by file policy» con la carpeta aprobada; el archivo no quedó en la consola. El juego no se ha arrancado.
 - Para retomar: repetir el mismo `fs upload` (guarda el avance) o copiarlo por FTP o USB; `--skip-hash` está documentado para archivos grandes y no se ha probado.
+
+## Primera ejecución en una Vita (22-12, .79, instalada y copiada a distancia)
+- ✅ Arranca y llega al título. Primer arranque: prepara las texturas una vez (unos 60 s). Partida nueva: ranura, fecha de nacimiento e introducción.
+- ✅ Menú MODS, contador de rendimiento, botones de PlayStation y las 4 letras del sistema (la estrecha sale igual que la normal). El cuadro azul del emulador no sale.
+- ✅ Menús: 60 pasos y 50-61 dibujos por segundo. Relojes medidos: 444/222 MHz.
+- ⬜ **MUY LENTO con terreno en escena**: en la introducción 16 pasos y 8 dibujos por segundo, `[CPU-bound]`, unos 110 ms de lógica por fotograma (sobre todo `terrain_Step_0/1/2`); en la pantalla de carga, 7 pasos. Es lo siguiente a resolver. Combate sin medir.
+- ⬜ Sin probar: opción BOTONES = XBOX, atajo SELECT + L + R (las pulsaciones de L y R del agente no llegan al juego), panel trasero, sonido escuchado.
+- Camino sin manos: VitaShell por el agente (instalar), su FTP (datos, `opciones.txt`, `eboot.bin`). `fs upload` de `data.win` se rechaza al verificar.

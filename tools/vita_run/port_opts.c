@@ -16,10 +16,13 @@
 #include "rt_native.h"
 
 #define FILE_OPT "ux0:data/faetactics/opciones.txt"
-static struct { int skip, fps, rear; } opt = {1, 0, 0};
+static struct { int skip, fps, rear, xbox; } opt = {1, 0, 0, 0};
+extern int vr_botones_xbox;   /* comun/botones.c */
 static volatile int open_; static int row; char vr_ui_text[400];   /* open_: 0 cerrado, 1 MODS, 2 TRUCOS */ volatile int vr_ui_ver;  /* texto a pintar; vacio: nada */
 static unsigned steps, draws, f_steps, f_draws;
-static const char *const V_SKIP[] = {"60", "AUTOMATICO 60-30", "AUTOMATICO 60-20", "30 FIJOS"}, *const V_ON[] = {"NO", "SI"}, *const V_REAR[] = {"SOLO ARRIBA", "ENTERO", "APAGADO"};
+static const char *const V_SKIP[] = {"60", "AUTOMATICO 60-30", "AUTOMATICO 60-20", "30 FIJOS"}, *const V_ON[] = {"NO", "SI"}, *const V_REAR[] = {"SOLO ARRIBA", "ENTERO", "APAGADO"}, *const V_BTN[] = {"PLAYSTATION", "XBOX"};
+static const char *const HELP[] = {"DIBUJOS POR SEGUNDO SI EL JUEGO VA LENTO", "LETRA DEL JUEGO. SE VE AL CERRAR EL MENU", "DIBUJOS DE LOS BOTONES. AL REINICIAR",
+    "ARRIBA: IZQUIERDA LT, DERECHA RB", "GUARDA Y VUELVE AL JUEGO"};
 
 extern char vr_font_path[160]; extern volatile int vr_font_ver;   /* gfx.c la carga */
 static struct { char path[120], name[24]; } fonts[48]; static int nfont, font; static char font_want[24];
@@ -38,19 +41,19 @@ static void font_apply(void) { snprintf(vr_font_path, sizeof vr_font_path, "%s",
 
 static void load(void) {
     FILE *f = fopen(FILE_OPT, "r"); if (!f) return;
-    int a, b, c = 0; char l[64];
-    if (fgets(l, sizeof l, f) && sscanf(l, "%d %d %d", &a, &b, &c) >= 2) {
-        opt.skip = a >= 0 && a < 4 ? a : 1; opt.fps = b == 1; opt.rear = c >= 0 && c < 3 ? c : 0;
+    int a, b, c = 0, x = 0; char l[64];
+    if (fgets(l, sizeof l, f) && sscanf(l, "%d %d %d %d", &a, &b, &c, &x) >= 2) {
+        opt.skip = a >= 0 && a < 4 ? a : 1; opt.fps = b == 1; opt.rear = c >= 0 && c < 3 ? c : 0; opt.xbox = x == 1;
         if (!fgets(font_want, sizeof font_want, f)) font_want[0] = 0; font_want[strcspn(font_want, "\r\n")] = 0; }
     fclose(f);
 }
-static void save(void) { FILE *f = fopen(FILE_OPT, "w"); if (f) { fprintf(f, "%d %d %d\n%s\n", opt.skip, opt.fps, opt.rear, font ? fonts[font - 1].name : ""); fclose(f); } }
+static void save(void) { FILE *f = fopen(FILE_OPT, "w"); if (f) { fprintf(f, "%d %d %d %d\n%s\n", opt.skip, opt.fps, opt.rear, opt.xbox, font ? fonts[font - 1].name : ""); fclose(f); } }
 static void text(void) {
     char t[400]; int n = 0; t[0] = 0;
 #define M(i) (row == (i) ? '>' : ' ')
-    if (open_ == 1) snprintf(t, sizeof t, "MODS\n\n%c FPS            < %s >\n%c LETRA          < %s >\n%c PANEL TRASERO  < %s >\n%c VOLVER\n\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER",
-                             M(0), V_SKIP[opt.skip], M(1), font ? fonts[font - 1].name : "ORIGINAL", M(2), V_REAR[opt.rear], M(3));
-    else if (open_ == 2) snprintf(t, sizeof t, "TRUCOS\n\n%c MOSTRAR RENDIMIENTO  < %s >\n%c VOLVER\n\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER", M(0), V_ON[opt.fps], M(1));
+    if (open_ == 1) snprintf(t, sizeof t, "MODS\n\n%c FPS            < %s >\n%c LETRA          < %s >\n%c BOTONES        < %s >\n%c PANEL TRASERO  < %s >\n%c VOLVER\n\n%s\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER",
+                             M(0), V_SKIP[opt.skip], M(1), font ? fonts[font - 1].name : "ORIGINAL", M(2), V_BTN[opt.xbox], M(3), V_REAR[opt.rear], M(4), HELP[row]);
+    else if (open_ == 2) snprintf(t, sizeof t, "TRUCOS\n\n%c MOSTRAR RENDIMIENTO  < %s >\n%c VOLVER\n\nPASOS DE JUEGO Y DIBUJOS POR SEGUNDO\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER", M(0), V_ON[opt.fps], M(1));
     else if (opt.fps) n = snprintf(t, sizeof t, "JUEGO %u FPS %u", f_steps, f_draws);
     (void)n;
 #undef M
@@ -60,7 +63,7 @@ int vr_menu_open(void) { return open_; }
 int vr_rear_mode(void) { return opt.rear; }
 static void show(int m) { open_ = m; row = 0; if (!m) save(); text(); }
 static void menu_keys(uint32_t now) {
-    const int rows = open_ == 1 ? 4 : 2, d = now & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS) ? 1 : now & SCE_CTRL_LEFT ? -1 : 0;
+    const int rows = open_ == 1 ? 5 : 2, d = now & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS) ? 1 : now & SCE_CTRL_LEFT ? -1 : 0;
     if (now & (SCE_CTRL_CIRCLE | SCE_CTRL_SELECT) || (d && row == rows - 1 && now & SCE_CTRL_CROSS)) { show(0); return; }
     if (now & SCE_CTRL_DOWN) row = (row + 1) % rows;
     if (now & SCE_CTRL_UP) row = (row + rows - 1) % rows;
@@ -68,7 +71,8 @@ static void menu_keys(uint32_t now) {
     if (d && open_ == 1) {
         if (row == 0) { static const int O[4] = {0, 3, 1, 2}; int k = 0; while (O[k] != opt.skip) k++; opt.skip = O[(k + 4 + d) % 4]; }  /* 60, 30, automaticos */
         else if (row == 1) { font = (font + nfont + 1 + d) % (nfont + 1); font_apply(); }
-        else if (row == 2) opt.rear = (opt.rear + 3 + d) % 3;
+        else if (row == 2) vr_botones_xbox = opt.xbox ^= 1;
+        else if (row == 3) opt.rear = (opt.rear + 3 + d) % 3;
     }
     text();
 }
@@ -132,7 +136,7 @@ uint64_t f_2aaa040(uint32_t esp, uint32_t ecx, uint32_t edx) {
     return orig_2aaa040(esp, ecx, edx);
 }
 void vr_opt_init(void) {
-    load();
+    load(); vr_botones_xbox = opt.xbox;
     for (int i = 0; i < 4; i++) { static const char *const N[] = {"SISTEMA NEGRITA", "SISTEMA NORMAL", "SISTEMA ESTRECHA", "SISTEMA REMATES"};
         snprintf(fonts[nfont].path, sizeof fonts[0].path, "sys:%d", i); snprintf(fonts[nfont].name, sizeof fonts[0].name, "%s", N[i]); nfont++; }
     font_scan("app0:fuentes"); font_scan("ux0:data/faetactics/fuentes");
