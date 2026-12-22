@@ -22,7 +22,10 @@
 - 🖥️ Imagen: Direct3D 11 → vitaGL, atlas de 4096×4096. Logos, título, carga y combate iguales que en Windows.
 - 🖥️ Sonido: el mezclador recibe los sonidos y no se queda sin datos (~35 µs por bloque de 11,6 ms). ⬜ Oírlo: nadie lo ha escuchado todavía.
 - 🖥️ Cargar una partida de PC copiada a `home/`. ⬜ Botones reales, pantalla táctil como ratón, guardar.
-- ⬜ Menú MODS: límite de FPS, contador y letra.
+- 🖥️ Menú MODS como en Valdis Story (visto en Vita3K): toque de SELECT, juego en pausa, FPS, letra, panel trasero; TRUCOS (SELECT + L + R) con el contador. ⬜ En la consola.
+- ⬜ Del menú de Valdis faltan: las 4 letras del sistema (guía 14), iconos de botones de Vita, idioma. Trucos de juego: sin hacer.
+- ⬜ Visto una vez en Vita3K: el cursor del título salió como un cuadro oscuro; no se repitió.
+- 🖥️ Guardar al volver al mapa y volver a cargar, comprobado en PC.
 - 🖥️ Letras: las 15 del paquete común se dibujan bien sobre las páginas de letras del juego. ⬜ Verlas en la Vita. ⬜ Las letras del sistema de la Vita (scePvf) no están.
 
 ## 4. VPK

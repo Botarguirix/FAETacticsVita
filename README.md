@@ -30,7 +30,10 @@ Las partidas se guardan en `ux0:data/faetactics/home/`. Puedes añadir tus propi
 | L / R | LB / RT |
 | START / SELECT | Start / Back |
 | Tocar la pantalla | Ratón: un dedo, botón izquierdo; dos dedos, botón derecho |
-| SELECT + START | Menú MODS (límite de FPS, contador y letra) |
+| SELECT (toque corto) | Menú MODS: FPS, letra y panel trasero. El juego queda en pausa |
+| SELECT mantenido | El SELECT del juego (guía rápida) |
+| SELECT + L + R | Menú TRUCOS (mostrar rendimiento) |
+| Panel trasero | Arriba: izquierda LT, derecha RB |
 
 ## Compilar
 Windows con MSYS2 y WSL (Ubuntu) con [VitaSDK](https://vitasdk.org) y las fuentes de [vitaGL](https://github.com/Rinnegatamante/vitaGL). En WSL, copia `fae_tactics.exe` a `~/fae/fae.exe` y:
@@ -65,6 +68,6 @@ Unofficial **Fae Tactics** (Steam) port for PS Vita, made with the help of an AI
 
 **Install.** Build your VPK (see *Compilar*), install it with VitaShell (needs `libshacccg.suprx`), and copy `data.win`, `fae_tactics.exe`, `music_doro_boss.ogg`, `options.ini` and `steam_api.dll` to `ux0:data/faetactics/`. Keep 200 MiB free. The first run is slower.
 
-**Controls.** Left stick / d-pad: move · ✕ ○ □ △: A, B, X, Y · L / R: LB / RT · START / SELECT: Start / Back · Touch: mouse (one finger left button, two fingers right) · SELECT + START: MODS menu (FPS limit, counter, font).
+**Controls.** Left stick / d-pad: move · ✕ ○ □ △: A, B, X, Y · L / R: LB / RT · START / SELECT: Start / Back · Touch: mouse (one finger left button, two fingers right) · Short SELECT: MODS menu (FPS, font, rear pad; game paused) · Hold SELECT: the game's own · SELECT + L + R: cheats menu (performance counter only) · Rear pad, top: LT / RB.
 
 **Legal.** Fan project, not affiliated with Endlessfluff Games or Humble Games. Buy the game.

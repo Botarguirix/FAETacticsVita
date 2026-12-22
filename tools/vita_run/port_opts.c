@@ -1,8 +1,10 @@
-/* Menu MODS, dentro del juego: SELECT + START lo abre y lo cierra (mientras, el juego no recibe botones). Cambia al momento.
+/* Menus del port, como en Valdis Story. MODS: toque corto de SELECT (ajustes legitimos). TRUCOS: SELECT + L + R.
+   Con un menu abierto el juego queda en pausa. Mantener SELECT llega al juego como siempre (guia rapida de Fae).
    - FPS: imagenes por segundo. La logica va siempre a 60 pasos. "60": dibuja siempre; "30 fijos": uno de cada dos pasos;
      "automatico": 60, y baja a 30 (o a 20) solo si va lento. Usa la marca de draw_enable_drawevent de GameMaker.
-   - Contador: pasos de juego y dibujos por segundo.
-   - Letra: la del juego o cualquier .ttf de app0:fuentes y de ux0:data/faetactics/fuentes (hasta 2 MB cada uno).
+   - Letra: la del juego o cualquier .ttf de app0:fuentes y de ux0:data/faetactics/fuentes (hasta 2 MB cada uno). Se ve al cerrar.
+   - Panel trasero: izquierda LT, derecha RB.
+   - TRUCOS: mostrar rendimiento (pasos de juego y dibujos por segundo).
    Se guardan en ux0:data/faetactics/opciones.txt. El texto lo pinta gfx.c (vr_ui_text) al presentar. */
 #include <stdio.h>
 #include <string.h>
@@ -14,10 +16,10 @@
 #include "rt_native.h"
 
 #define FILE_OPT "ux0:data/faetactics/opciones.txt"
-static struct { int skip, fps; } opt = {1, 0};
-static int open_, row; char vr_ui_text[400]; volatile int vr_ui_ver;  /* texto a pintar; vacio: nada */
+static struct { int skip, fps, rear; } opt = {1, 0, 0};
+static volatile int open_; static int row; char vr_ui_text[400];   /* open_: 0 cerrado, 1 MODS, 2 TRUCOS */ volatile int vr_ui_ver;  /* texto a pintar; vacio: nada */
 static unsigned steps, draws, f_steps, f_draws;
-static const char *const V_SKIP[] = {"60", "AUTOMATICO 60-30", "AUTOMATICO 60-20", "30 FIJOS"}, *const V_ON[] = {"NO", "SI"};
+static const char *const V_SKIP[] = {"60", "AUTOMATICO 60-30", "AUTOMATICO 60-20", "30 FIJOS"}, *const V_ON[] = {"NO", "SI"}, *const V_REAR[] = {"SOLO ARRIBA", "ENTERO", "APAGADO"};
 
 extern char vr_font_path[160]; extern volatile int vr_font_ver;   /* gfx.c la carga */
 static struct { char path[120], name[24]; } fonts[48]; static int nfont, font; static char font_want[24];
@@ -36,30 +38,61 @@ static void font_apply(void) { snprintf(vr_font_path, sizeof vr_font_path, "%s",
 
 static void load(void) {
     FILE *f = fopen(FILE_OPT, "r"); if (!f) return;
-    int a, b; if (fscanf(f, "%d %d ", &a, &b) == 2) { opt.skip = a >= 0 && a < 4 ? a : 1; opt.fps = b == 1; if (!fgets(font_want, sizeof font_want, f)) font_want[0] = 0; font_want[strcspn(font_want, "\r\n")] = 0; }
+    int a, b, c = 0; char l[64];
+    if (fgets(l, sizeof l, f) && sscanf(l, "%d %d %d", &a, &b, &c) >= 2) {
+        opt.skip = a >= 0 && a < 4 ? a : 1; opt.fps = b == 1; opt.rear = c >= 0 && c < 3 ? c : 0;
+        if (!fgets(font_want, sizeof font_want, f)) font_want[0] = 0; font_want[strcspn(font_want, "\r\n")] = 0; }
     fclose(f);
 }
-static void save(void) { FILE *f = fopen(FILE_OPT, "w"); if (f) { fprintf(f, "%d %d\n%s\n", opt.skip, opt.fps, font ? fonts[font - 1].name : ""); fclose(f); } }
+static void save(void) { FILE *f = fopen(FILE_OPT, "w"); if (f) { fprintf(f, "%d %d %d\n%s\n", opt.skip, opt.fps, opt.rear, font ? fonts[font - 1].name : ""); fclose(f); } }
 static void text(void) {
     char t[400]; int n = 0; t[0] = 0;
-    if (opt.fps || open_) n += snprintf(t + n, sizeof t - n, "JUEGO %u FPS %u\n", f_steps, f_draws);
-    if (open_) snprintf(t + n, sizeof t - n, "\nMODS\n%c FPS: %s\n%c CONTADOR: %s\n%c LETRA: %s\n\nCRUCETA: CAMBIAR  SELECT+START: CERRAR\n",
-                        row == 0 ? '>' : ' ', V_SKIP[opt.skip], row == 1 ? '>' : ' ', V_ON[opt.fps], row == 2 ? '>' : ' ', font ? fonts[font - 1].name : "ORIGINAL");
+#define M(i) (row == (i) ? '>' : ' ')
+    if (open_ == 1) snprintf(t, sizeof t, "MODS\n\n%c FPS            < %s >\n%c LETRA          < %s >\n%c PANEL TRASERO  < %s >\n%c VOLVER\n\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER",
+                             M(0), V_SKIP[opt.skip], M(1), font ? fonts[font - 1].name : "ORIGINAL", M(2), V_REAR[opt.rear], M(3));
+    else if (open_ == 2) snprintf(t, sizeof t, "TRUCOS\n\n%c MOSTRAR RENDIMIENTO  < %s >\n%c VOLVER\n\nCRUCETA: ELEGIR Y CAMBIAR   O: VOLVER", M(0), V_ON[opt.fps], M(1));
+    else if (opt.fps) n = snprintf(t, sizeof t, "JUEGO %u FPS %u", f_steps, f_draws);
+    (void)n;
+#undef M
     if (strcmp(t, vr_ui_text)) { strcpy(vr_ui_text, t); vr_ui_ver++; }
 }
-/* botones de la consola antes de darselos al juego (imports_ext.c); 1: el menu se los queda */
-int vr_opt_pad(uint32_t b) {
-    static uint32_t old; uint32_t now = b & ~old; old = b;
-    const uint32_t both = SCE_CTRL_SELECT | SCE_CTRL_START; static int latch;
-    if ((b & both) == both) { if (!latch) { latch = 1; open_ = !open_; if (!open_) save(); text(); } return 1; }
-    if (latch) { if (!(b & both)) latch = 0; return 1; }
-    if (!open_) return 0;
-    int d = now & SCE_CTRL_RIGHT ? 1 : now & SCE_CTRL_LEFT ? -1 : 0;
-    if (now & SCE_CTRL_DOWN) row = (row + 1) % 3;
-    if (now & SCE_CTRL_UP) row = (row + 2) % 3;
-    if (d) { if (row == 0) { static const int O[4] = {0, 3, 1, 2}; int k = 0; while (O[k] != opt.skip) k++; opt.skip = O[(k + 4 + d) % 4]; }  /* 60, 30, automaticos */
-         else if (row == 1) opt.fps ^= 1; else { font = (font + nfont + 1 + d) % (nfont + 1); font_apply(); } }
-    text(); return 1;
+int vr_menu_open(void) { return open_; }
+int vr_rear_mode(void) { return opt.rear; }
+static void show(int m) { open_ = m; row = 0; if (!m) save(); text(); }
+static void menu_keys(uint32_t now) {
+    const int rows = open_ == 1 ? 4 : 2, d = now & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS) ? 1 : now & SCE_CTRL_LEFT ? -1 : 0;
+    if (now & (SCE_CTRL_CIRCLE | SCE_CTRL_SELECT) || (d && row == rows - 1 && now & SCE_CTRL_CROSS)) { show(0); return; }
+    if (now & SCE_CTRL_DOWN) row = (row + 1) % rows;
+    if (now & SCE_CTRL_UP) row = (row + rows - 1) % rows;
+    if (d && open_ == 2 && row == 0) opt.fps ^= 1;
+    if (d && open_ == 1) {
+        if (row == 0) { static const int O[4] = {0, 3, 1, 2}; int k = 0; while (O[k] != opt.skip) k++; opt.skip = O[(k + 4 + d) % 4]; }  /* 60, 30, automaticos */
+        else if (row == 1) { font = (font + nfont + 1 + d) % (nfont + 1); font_apply(); }
+        else if (row == 2) opt.rear = (opt.rear + 3 + d) % 3;
+    }
+    text();
+}
+/* botones de la consola antes de darselos al juego (imports_ext.c); 1: el menu se los queda. Puede quitar SELECT */
+int vr_opt_pad(uint32_t *b) {
+    static uint32_t old; const uint32_t now = *b & ~old; old = *b;
+    static uint64_t since; static int used, wait_up;
+    if (open_) { menu_keys(now); if (!open_) wait_up = 1; since = 0; return 1; }
+    if (wait_up) { if (*b) return 1; wait_up = 0; }
+    const uint64_t t = sceKernelGetProcessTimeWide();
+    if (*b & SCE_CTRL_SELECT) {
+        if (!since) { since = t; used = 0; }
+        if (!used && (*b & SCE_CTRL_LTRIGGER) && (*b & SCE_CTRL_RTRIGGER)) { used = 1; since = 0; show(2); return 1; }
+        if (t - since < 350000u) *b &= ~(uint32_t)SCE_CTRL_SELECT; else used = 1;  /* mantenido: es del juego */
+    } else if (since) {
+        const int tap = !used && t - since < 350000u; since = 0;
+        if (tap) { show(1); return 1; }
+    }
+    return 0;
+}
+/* pausa: desde el principio de un paso, se queda aqui presentando el menu sobre la ultima imagen */
+static void pause_loop(void) {
+    extern uint32_t vr_pad_buttons(void); extern void vr_gfx_present(void);
+    while (open_) { uint32_t b = vr_pad_buttons(); vr_opt_pad(&b); vr_gfx_present(); }
 }
 void vr_opt_drawn(void) { draws++; }
 void vr_opt_rates(unsigned *s, unsigned *d) { *s = f_steps; *d = f_draws; }
@@ -85,6 +118,7 @@ static void touch(uint32_t esp) {
 extern uint64_t orig_2aaa040(uint32_t, uint32_t, uint32_t);
 uint64_t f_2aaa040(uint32_t esp, uint32_t ecx, uint32_t edx) {
     static uint64_t last, sec; static int debt, skipped;  /* debt: microsegundos de retraso frente a 60 por segundo */
+    if (open_) pause_loop();
     uint64_t t = sceKernelGetProcessTimeWide(); int dt = last ? (int)(t - last) : 16667; last = t; steps++;
     if (t - sec >= 1000000u) { f_steps = steps; f_draws = draws; steps = draws = 0; sec = t; text(); }
     debt += dt - 16667; if (debt < 0) debt = 0; if (debt > 33000) debt = 33000;

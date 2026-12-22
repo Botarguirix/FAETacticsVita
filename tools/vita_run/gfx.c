@@ -462,33 +462,49 @@ void vr_gfx_draw(const gdraw *d) {
 }
 
 static const uint8_t FONT[59][5] = {{0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00}, {0x00, 0x07, 0x00, 0x07, 0x00}, {0x14, 0x7F, 0x14, 0x7F, 0x14}, {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62}, {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00}, {0x00, 0x1C, 0x22, 0x41, 0x00}, {0x00, 0x41, 0x22, 0x1C, 0x00}, {0x14, 0x08, 0x3E, 0x08, 0x14}, {0x08, 0x08, 0x3E, 0x08, 0x08}, {0x00, 0x50, 0x30, 0x00, 0x00}, {0x08, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02}, {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00}, {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31}, {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03}, {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E}, {0x00, 0x36, 0x36, 0x00, 0x00}, {0x00, 0x56, 0x36, 0x00, 0x00}, {0x08, 0x14, 0x22, 0x41, 0x00}, {0x14, 0x14, 0x14, 0x14, 0x14}, {0x00, 0x41, 0x22, 0x14, 0x08}, {0x02, 0x01, 0x51, 0x09, 0x06}, {0x32, 0x49, 0x79, 0x41, 0x3E}, {0x7E, 0x11, 0x11, 0x11, 0x7E}, {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x09, 0x01}, {0x3E, 0x41, 0x49, 0x49, 0x7A}, {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00}, {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F}, {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31}, {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F}, {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07}, {0x61, 0x51, 0x49, 0x45, 0x43}};
-/* texto de las opciones del port (port_opts.c): se pinta en una textura de 256x80 y sale al doble, arriba a la izquierda */
-static void ui_draw(void) {
-    extern char vr_ui_text[400]; extern volatile int vr_ui_ver; static int ver; static GLuint tex; static uint32_t px[256 * 80]; static int rows;
-    if (!vr_ui_text[0]) return;
-    if (!tex || ver != vr_ui_ver) {
-        ver = vr_ui_ver; memset(px, 0, sizeof px); int x = 2, y = 2, wide = 0; rows = 0;
-        for (const char *c = vr_ui_text; *c; c++) { if (*c == '\n') { if (x > wide) wide = x; x = 2; y += 9; } else x += 6; }
-        rows = y; if (wide > 254) wide = 254;
-        for (int j = 0; j < rows && j < 80; j++) for (int i = 0; i < wide + 2; i++) px[j * 256 + i] = 0xB0000000u;
-        x = 2; y = 2;
-        for (const char *c = vr_ui_text; *c; c++) {
-            if (*c == '\n') { x = 2; y += 9; continue; }
-            int k = *c - ' '; if (k >= 0 && k < 59 && x < 250 && y < 72) for (int i = 0; i < 5; i++) for (int j = 0; j < 7; j++) if (FONT[k][i] >> j & 1) px[(y + j) * 256 + x + i] = 0xFFFFFFFFu;
-            x += 6;
-        }
-        if (!tex) { glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 80, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); }
-        else { glBindTexture(GL_TEXTURE_2D, tex); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 80, GL_RGBA, GL_UNSIGNED_BYTE, px); }
-    }
+/* imagen rectangular en pantalla (pixeles, origen arriba); flip: la textura va de abajo arriba */
+static void ui_quad(GLuint id, int px0, int py0, int w, int h, int flip) {
     static const float ID[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    float x0 = -1 + 2 * 60 / 960.f, x1 = x0 + 2 * 512 / 960.f, y0 = 1 - 2 * 6 / 544.f, y1 = y0 - 2 * 160 / 544.f;
-    const float v[4][9] = {{x0, y0, 0, 1, 1, 1, 1, 0, 0}, {x1, y0, 0, 1, 1, 1, 1, 1, 0}, {x0, y1, 0, 1, 1, 1, 1, 0, 1}, {x1, y1, 0, 1, 1, 1, 1, 1, 1}};
+    const float x0 = -1 + 2 * px0 / 960.f, x1 = x0 + 2 * w / 960.f, y0 = 1 - 2 * py0 / 544.f, y1 = y0 - 2 * h / 544.f, a = flip ? 1 : 0, z = flip ? 0 : 1;
+    const float v[4][9] = {{x0, y0, 0, 1, 1, 1, 1, 0, a}, {x1, y0, 0, 1, 1, 1, 1, 1, a}, {x0, y1, 0, 1, 1, 1, 1, 0, z}, {x1, y1, 0, 1, 1, 1, 1, 1, z}};
     glViewport(0, 0, 960, SCREEN_H); glDisable(GL_SCISSOR_TEST); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glBlendEquation(GL_FUNC_ADD); glColorMask(1, 1, 1, 1);
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glUseProgram(P_plain.id);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, id); glUseProgram(P_plain.id);
     glUniformMatrix4fv(P_plain.m, 1, GL_FALSE, ID); glUniform4f(P_plain.wz, 0, 0, 0, 0); glUniform2f(P_plain.fg, 0, 0); glUniform1f(P_plain.fy, 1); glUniform1i(P_plain.s, 0); glUniform4f(P_plain.fc, 0, 0, 0, 0);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 36, v[0]); glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 36, v[0] + 3);
     glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 36, v[0] + 7); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+static GLuint ui_tex(int w, int h, const void *px) {
+    GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); return t;
+}
+/* menus y contador del port (port_opts.c). Menu abierto: la ultima imagen del juego, oscurecida, y un panel centrado */
+static void ui_draw(void) {
+    extern char vr_ui_text[400]; extern volatile int vr_ui_ver; extern int vr_menu_open(void);
+    static int ver, menu_; static GLuint tex, snap, shade; static uint32_t px[320 * 96]; static int tw, th;
+    const int menu = vr_menu_open();
+    if (!menu) menu_ = 0;
+    else if (!menu_) {  /* primera vez: guardar la imagen que hay */
+        uint8_t *b = malloc(960 * SCREEN_H * 4);
+        if (b) { glReadPixels(0, 0, 960, SCREEN_H, GL_RGBA, GL_UNSIGNED_BYTE, b); if (!snap) snap = ui_tex(960, SCREEN_H, b); else { glBindTexture(GL_TEXTURE_2D, snap); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 960, SCREEN_H, GL_RGBA, GL_UNSIGNED_BYTE, b); } free(b); menu_ = 1; }
+    } else ui_quad(snap, 0, 0, 960, SCREEN_H, 1);
+    if (!vr_ui_text[0]) return;
+    if (!tex || ver != vr_ui_ver) {
+        ver = vr_ui_ver; memset(px, 0, sizeof px); int x = 0, y = 0, wide = 0;
+        for (const char *c = vr_ui_text; *c; c++) { if (*c == '\n') { x = 0; y += 10; } else if ((x += 6) > wide) wide = x; }
+        tw = wide + 8; th = y + 15; if (tw > 320) tw = 320; if (th > 96) th = 96;
+        for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) px[j * 320 + i] = menu ? 0xF0301820u : 0xB0000000u;
+        x = 4; y = 4; const char *line = vr_ui_text;
+        for (const char *c = vr_ui_text; *c; c++) {
+            if (*c == '\n') { x = 4; y += 10; line = c + 1; continue; }
+            const uint32_t col = *line == '>' ? 0xFF40E0FFu : 0xFFFFFFFFu;  /* la opcion elegida, en amarillo */
+            int k = *c - ' '; if (k >= 0 && k < 59 && x + 5 < 320 && y + 7 < 96) for (int i = 0; i < 5; i++) for (int j = 0; j < 7; j++) if (FONT[k][i] >> j & 1) px[(y + j) * 320 + x + i] = col;
+            x += 6;
+        }
+        if (!tex) tex = ui_tex(320, 96, px); else { glBindTexture(GL_TEXTURE_2D, tex); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 96, GL_RGBA, GL_UNSIGNED_BYTE, px); }
+    }
+    const int k = menu ? 3 : 2, w = 320 * k, h = 96 * k;  /* el resto de la textura es transparente */
+    if (menu) { if (!shade) { const uint32_t d = 0x90000000u; shade = ui_tex(1, 1, &d); } ui_quad(shade, 0, 0, 960, SCREEN_H, 0); ui_quad(tex, (960 - tw * k) / 2, (SCREEN_H - th * k) / 2, w, h, 0); }
+    else ui_quad(tex, 8, 6, w, h, 0);
 }
 /* pruebas: si existe captura.txt con un numero n, cada n fotogramas guarda la pantalla a la mitad en capturas/ (BMP) */
 static void capture(void) {
