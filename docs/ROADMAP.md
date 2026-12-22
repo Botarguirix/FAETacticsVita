@@ -46,3 +46,11 @@ Medido **en el emulador**, que no equivale a una Vita:
 ## Diferencias conocidas con el original
 - **Sin Steam**: no hay logros. El juego se cierra si Steam no responde, así que se le contesta que está iniciado pero sin estadísticas (`tools/comun/sin_steam.c`).
 - El teclado del PC no se usa; se juega con mando o tocando la pantalla.
+
+## Primera prueba en consola (22-12-2026): sin terminar
+El juego **no se ha ejecutado todavía en una Vita**. Lo que pasó al instalar con vita-agent:
+- ✅ Copiados `options.ini`, `steam_api.dll`, `music_doro_boss.ogg` y `fae_tactics.exe` a `ux0:data/faetactics/`; la consola tiene `libshacccg.suprx`.
+- ⬜ `app install` del VPK real falla con código -4; con un ejecutable mínimo sí instala (la burbuja quedó así).
+- ⬜ Copiar `data.win` y el `eboot.bin` real se rechaza (-4, política de archivos) sin permiso de escritura aprobado en la consola.
+
+Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactics/fae.vpk` y copiar `data.win` por USB o FTP.
