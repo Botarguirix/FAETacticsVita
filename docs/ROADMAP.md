@@ -59,3 +59,4 @@ El juego **no se ha ejecutado todavía en una Vita**. Lo que pasó al instalar c
 - ⬜ Copiar `data.win` y el `eboot.bin` real se rechaza (-4, política de archivos) sin permiso de escritura aprobado en la consola.
 
 Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactics/fae.vpk` y copiar `data.win` por USB o FTP.
+- 🖥️ Combate largo en el arnés del PC: 33 rondas, unos 84 000 fotogramas, sin fallos y memoria del juego estable (7,9 MiB). ⬜ Terminar un combate (ganar o perder): el guion de botones no lo consigue.
