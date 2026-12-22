@@ -73,5 +73,8 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ✅ Menú MODS, contador de rendimiento, botones de PlayStation y las 4 letras del sistema (la estrecha sale igual que la normal). El cuadro azul del emulador no sale.
 - ✅ Menús: 60 pasos y 50-61 dibujos por segundo. Relojes medidos: 444/222 MHz.
 - ⬜ **MUY LENTO con terreno en escena**: en la introducción 16 pasos y 8 dibujos por segundo, `[CPU-bound]`, unos 110 ms de lógica por fotograma (sobre todo `terrain_Step_0/1/2`); en la pantalla de carga, 7 pasos. Es lo siguiente a resolver. Combate sin medir.
+- ✅ Primera optimización, medida en una Vita (22-12): introducción de 16-17 a 17-18 pasos y 9 dibujos por segundo; lógica de ~111 a ~101 ms (un 9 % menos; en la carga, ~12 %). Búsqueda de variables y división en C (`tools/comun/variables.c`, 649 millones de respuestas iguales en el PC) y lo más caro con `-O2` (`tools/calientes.txt`).
+- ✅ El primer combate arranca y se ve bien en la consola. ⬜ **Muy lento**: 7-10 pasos y 4-5 dibujos por segundo, `[CPU-bound]`, 185-240 ms de lógica (`terrain_Step_0` 75 ms y `terrain_Step_1` 57 ms por fotograma). Hace falta otro enfoque: reescribir en C los bucles del terreno o no ejecutarlos para las losetas quietas.
+- Para cerrar los avisos del combate hay que mantener ✕ unos 9 s (con 0,5 s el juego, tan lento, no lo recoge).
 - ⬜ Sin probar: opción BOTONES = XBOX, atajo SELECT + L + R (las pulsaciones de L y R del agente no llegan al juego), panel trasero, sonido escuchado.
 - Camino sin manos: VitaShell por el agente (instalar), su FTP (datos, `opciones.txt`, `eboot.bin`). `fs upload` de `data.win` se rechaza al verificar.

@@ -27,7 +27,8 @@ done
 ls "$C"/*.c | sed "s#^$C/#$O/#; s#\.c\$#.o#" > "$W/objs.txt"
 n=$(wc -l < "$W/objs.txt"); m=$(xargs ls 2>/dev/null < "$W/objs.txt" | wc -l)
 [ "$n" = "$m" ] || { echo "faltan .o: $m de $n (tools/build_all.sh sin terminar?)"; exit 1; }
-bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc -O2 -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990 2a2ab10 2a2ab20 2b23800
+bash "$REPO/tools/calientes.sh"
+bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc -O2 -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990 2a2ab10 2a2ab20 2b23800 2978f80 2979f90 2be2bdb
 arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget -o "$W/fae_run.elf" "$W/main.o" $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
     -lvitaGL -lz -lSceAudio_stub -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lScePvf_stub \
