@@ -21,13 +21,13 @@ arm-vita-eabi-gcc $CF -Wall -c "$REPO/tools/vita_run/main.c" -o "$W/main.o"
 arm-vita-eabi-gcc $CF -Wall -I "$REPO/tools/vita_run" -c "$REPO/work/vita_com/com_tables.c" -o "$W/com_tables.o"
 arm-vita-eabi-gcc $CF -O2 -w -c "$REPO/tools/third_party/stb_vorbis.c" -o "$W/stb_vorbis.o"
 IMPS="$W/com_tables.o $W/stb_vorbis.o"
-for f in "$REPO"/tools/vita_run/com.c "$REPO"/tools/vita_run/pool.c "$REPO"/tools/vita_run/trace.c "$REPO"/tools/vita_run/prof.c "$REPO"/tools/vita_run/gfx.c "$REPO"/tools/vita_run/gfxq.c "$REPO"/tools/vita_run/{port_opts,datos,audio}.c "$REPO"/tools/comun/*.c "$REPO"/tools/vita_run/imports_*.c; do
+for f in "$REPO"/tools/vita_run/com.c "$REPO"/tools/vita_run/pool.c "$REPO"/tools/vita_run/trace.c "$REPO"/tools/vita_run/prof.c "$REPO"/tools/vita_run/gfx.c "$REPO"/tools/vita_run/gfxq.c "$REPO"/tools/vita_run/{port_opts,datos,audio,cerrojos}.c "$REPO"/tools/comun/*.c "$REPO"/tools/vita_run/imports_*.c; do
   b=$(basename "$f" .c); arm-vita-eabi-gcc $CF -Wall -I "$REPO/tools/vita_run" -c "$f" -o "$W/$b.o"; IMPS="$IMPS $W/$b.o"
 done
 ls "$C"/*.c | sed "s#^$C/#$O/#; s#\.c\$#.o#" > "$W/objs.txt"
 n=$(wc -l < "$W/objs.txt"); m=$(xargs ls 2>/dev/null < "$W/objs.txt" | wc -l)
 [ "$n" = "$m" ] || { echo "faltan .o: $m de $n (tools/build_all.sh sin terminar?)"; exit 1; }
-bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc -O2 -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990
+bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc -O2 -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990 2a2ab10 2a2ab20
 arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget -o "$W/fae_run.elf" "$W/main.o" $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
     -lvitaGL -lz -lSceAudio_stub -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub \

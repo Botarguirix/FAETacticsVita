@@ -34,6 +34,8 @@ Medido **en el emulador**, que no equivale a una Vita:
 - 🖥️ Título y menús: 60 FPS.
 - 🖥️ Combate: **unos 13 a 24 dibujos por segundo**, `[CPU-bound]`. Cada paso de lógica cuesta ~17 ms (`terrain`, `unit`) y las pantallas con mucho texto, ~30 ms por dibujo (`draw_highlight_text_script`). La parte gráfica gasta menos de 5 ms.
 - 🖥️ `string_char_at` nativa: 5,7 millones de respuestas iguales a las del motor; ahorra ~10 % en la línea más cara.
+- 🖥️ Perfil en el PC (22-12): muy repartido, sin una función que domine; pesan la memoria del motor (liberar valores), las búsquedas de variables y el texto con resaltado.
+- 🖥️ Cerrojos del motor nativos (`cerrojos.c`): mismo resultado, ganancia **sin medir** (con el PC ocupado, Vita3K varió más que el cambio).
 - ⬜ Medir en una Vita y, con esos datos, pasar a código nativo lo más caro del texto y del terreno.
 
 ## 5. Primera prueba en la consola
