@@ -74,8 +74,9 @@ static void pad_read(uint8_t g[12]) {
     if (!mode) { mode = 1; sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); }
     SceCtrlData c; memset(&c, 0, sizeof c); c.lx = c.ly = c.rx = c.ry = 128;
     sceCtrlPeekBufferPositive(0, &c, 1);
-    { extern int vr_opt_pad(uint32_t); if (vr_opt_pad(c.buttons)) { memset(g, 0, 12); return; } }
-    uint16_t b = pad_script();
+    uint16_t b = pad_script(); uint32_t v = c.buttons;  /* mando.txt tambien maneja el menu MODS */
+    for (unsigned i = 0; i < sizeof B / sizeof B[0]; i++) if (b & B[i].x) v |= B[i].vita;
+    { extern int vr_opt_pad(uint32_t); if (vr_opt_pad(v)) { memset(g, 0, 12); return; } }
     for (unsigned i = 0; i < sizeof B / sizeof B[0]; i++) if (c.buttons & B[i].vita) b |= B[i].x;
     int16_t s[4] = {axis(c.lx, 0), axis(c.ly, 1), axis(c.rx, 0), axis(c.ry, 1)};
     memcpy(g, &b, 2); g[2] = 0; g[3] = c.buttons & SCE_CTRL_RTRIGGER ? 255 : 0; memcpy(g + 4, s, 8);
