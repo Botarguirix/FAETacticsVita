@@ -1,0 +1,143 @@
+/* Lanzador del juego traducido en la Vita.
+   Hace en la consola lo mismo que el arnes de PC (tools/h2) pero sin Windows debajo:
+     1. carga la imagen de fae_tactics.exe (ux0:data/faetactics/fae_tactics.exe) leyendo cada
+        seccion a su sitio y la reubica (imgload.c, g_delta);
+     2. rellena la IAT con direcciones ficticias (imp_init): cada importacion de Windows va a un
+        imp_<DLL>_<funcion> de dispatch.c; los que aun no existen son debiles y paran con TRAP;
+     3. monta una pila emulada y salta al punto de entrada traducido (la CRT de MSVC).
+   Todo se registra en ux0:data/faetactics/run.txt: cada importacion que se llama (las primeras 4000)
+   y, al parar, la direccion, el nombre de la importacion que falta y la memoria libre.
+   La capa nativa (archivos, memoria, hilos, ventana, D3D11 -> vitaGL...) se va escribiendo en
+   imports_*.c sustituyendo esos stubs: cada ejecucion dice cual es el siguiente que hace falta. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include "x86rt.h"
+#include "imgload.h"
+#include "vr.h"
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/io/stat.h>
+
+#define DIR "ux0:data/faetactics/"
+
+uint32_t g_esp, g_fs[16], g_fpucw = 0x27F;
+double g_fpr[8];
+uint32_t g_ftop, g_fsw;
+
+static FILE *logf; volatile int vr_log_lazy;
+void vr_log_flush(void) { if (logf) fflush(logf); }
+uint8_t *vr_pool_lo, *vr_pool_hi;  
+uint32_t vr_img_base;             /* GetModuleHandle(NULL) */  /* hueco de .text de la imagen: heap del juego (capa nativa) */
+void vr_log(const char *fmt, ...) {
+    /* el hilo de dibujo no cuenta en el medidor; en partida (vr_log_lazy) vacia el bufer el medidor cada segundo */
+    extern volatile int vr_where; extern SceUID vr_gfx_tid; int me = sceKernelGetThreadId() != vr_gfx_tid, w = vr_where; if (me) vr_where = 3;
+    va_list a; va_start(a, fmt);
+    vfprintf(logf, fmt, a);
+    va_end(a);
+    if (!vr_log_lazy) fflush(logf);
+    if (me) vr_where = w;
+}
+
+static void mem_report(const char *when) {
+    SceKernelFreeMemorySizeInfo fm = {sizeof fm};
+    if (sceKernelGetFreeMemorySize(&fm) == 0)
+        vr_log("memoria libre (%s): usuario %u KiB, cdram %u KiB, phycont %u KiB\n", when,
+               (unsigned)(fm.size_user >> 10), (unsigned)(fm.size_cdram >> 10), (unsigned)(fm.size_phycont >> 10));
+}
+
+static void fin(int code) {
+    vr_log("fin %d\n", code);
+    mem_report("al salir");
+    fclose(logf);
+    sceKernelExitProcess(code);
+    exit(code);
+}
+
+const char *imp_name(uint32_t a);
+void imp_init(void);
+void TRAP(uint32_t a) {
+    vr_log_lazy = 0; { extern void vr_dump_calls(void); vr_dump_calls(); }
+    const char *n = imp_name(a);
+    if (n) vr_log("TRAP: falta la importacion %s (%08x) -> escribirla en la capa nativa\n", n, (unsigned)a);
+    else vr_log("TRAP en %08x (sin reubicar: %08x)\n", (unsigned)a, (unsigned)(a - g_delta));
+    fin(1);
+}
+void UNIMPL(uint32_t a) { vr_log("UNIMPL en %08x (instruccion sin traducir)\n", (unsigned)a); fin(1); }
+
+static int file_rd(void *ctx, uint32_t off, void *dst, uint32_t n) {
+    FILE *f = ctx;
+    if (fseek(f, (long)off, SEEK_SET)) return -1;
+    return fread(dst, 1, n, f) == n ? 0 : -1;
+}
+static uint8_t *alloc_img(uint32_t n) { return malloc(n); }
+
+#define EMU_STACK (8u << 20)
+
+void vr_gfx_init(void); void vr_message(const char *t);
+static int game_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    /* el FPSCR de la Vita arranca con FZ=1 (desnormales a cero) y DN=1: x86 no hace eso.
+       Limpiando FZ, traducido y nativo coinciden con x86 */
+    { uint32_t fp; __asm__ volatile("vmrs %0, fpscr" : "=r"(fp)); fp &= ~(1u << 24);
+      __asm__ volatile("vmsr fpscr, %0" :: "r"(fp)); }
+    static img_info img;
+    FILE *f = fopen(DIR "fae_tactics.exe", "rb");
+    if (!f) { vr_log("no esta " DIR "fae_tactics.exe (copiarlo del juego de Steam)\n"); vr_gfx_init(); vr_message("\n\nFAE TACTICS\n\nFALTA / MISSING: FAE_TACTICS.EXE\n\nUX0:DATA/FAETACTICS/\n"); sceKernelDelayThread(15000000); fin(2); }
+    fseek(f, 0, SEEK_END); long sz = ftell(f);
+    img.skip_text = 1;  /* 84 MiB de codigo x86 que nadie lee: su hueco sera heap del juego */
+    int e = img_load_rd(file_rd, f, (uint32_t)sz, alloc_img, &img);
+    fclose(f);
+    if (e) { vr_log("img_load: error %d\n", e); fin(2); }
+    vr_log("imagen en %p (g_delta %08x), %u reubicaciones, .text %08x-%08x\n", (void *)img.base,
+           (unsigned)g_delta, (unsigned)img.nrelocs, (unsigned)img.text_lo, (unsigned)img.text_hi);
+    mem_report("con la imagen cargada");
+    vr_img_base = (uint32_t)(uintptr_t)img.base;
+    { extern void vr_pool_init(uint8_t *, uint8_t *);
+      vr_pool_init(img.base + (img.text_lo - img.base0), img.base + (img.text_hi - img.base0)); }
+    /* hueco de .text: memoria ya reservada que el juego no usa; la capa nativa la dara como heap
+       (HeapAlloc/malloc del juego) */
+    vr_pool_lo = img.base + (img.text_lo - img.base0);
+    vr_pool_hi = img.base + (img.text_hi - img.base0);
+    vr_log("hueco de .text para el heap del juego: %u KiB en %p\n", (unsigned)((vr_pool_hi - vr_pool_lo) >> 10), (void *)vr_pool_lo);
+    imp_init();
+    { extern void vr_opt_init(void); vr_opt_init(); extern void vr_prof_init(void); vr_prof_init(); }
+    { vr_gfx_init(); int e2 = vr_datos_init(); extern void vr_message(const char *);
+      if (e2) { char t[300]; snprintf(t, sizeof t, "\n\nFAE TACTICS - ERROR %d\n\n%s\n\nUX0:DATA/FAETACTICS/\n", e2, e2 == -1 ? "FALTA / MISSING: DATA.WIN" : e2 == -2 ? "DATA.WIN: OTRA VERSION / WRONG VERSION" : "SIN ESPACIO? / DISK FULL?"); vr_message(t); sceKernelDelayThread(15000000); fin(4); }
+      vr_audio_init(); extern void vr_gfxq_init(void); vr_gfxq_init(); }  /* vitaGL antes de que el heap tome la CDRAM */
+    /* pila emulada: la CRT la usa como la pila de un hilo de Windows; fs:[4]/[8] = sus limites */
+    uint8_t *stk = malloc(EMU_STACK);
+    if (!stk) { vr_log("sin memoria para la pila emulada\n"); fin(3); }
+    uint32_t top = (uint32_t)(uintptr_t)(stk + EMU_STACK) - 64;
+    g_fs[0] = 0xFFFFFFFFu;                         /* fin de la cadena SEH */
+    g_fs[1] = (uint32_t)(uintptr_t)(stk + EMU_STACK);
+    g_fs[2] = (uint32_t)(uintptr_t)stk;
+    g_fs[6] = (uint32_t)(uintptr_t)&g_fs[0];       /* fs:[0x18]: el propio bloque */
+    g_fs[9] = 1;                                   /* fs:[0x24]: id de hilo */
+    ST32(top, 0xFFFFFFF0u);                        /* direccion de vuelta del punto de entrada */
+    xfn entry = dispatch(img.entry + g_delta);
+    vr_log("saltando al punto de entrada %08x\n", (unsigned)img.entry);
+    entry(top, 0, 0);
+    vr_log("el punto de entrada ha vuelto\n");
+    fin(0);
+    return 0;
+}
+
+int main(void) {
+    sceIoMkdir("ux0:data/faetactics", 0777);
+    logf = fopen(DIR "run.txt", "w");
+    if (!logf) sceKernelExitProcess(2);
+    extern char __executable_start[], etext[];
+    vr_log("FaeTacticsVita: codigo %p..%p (%u KiB)\n", (void *)__executable_start, (void *)etext,
+           (unsigned)((etext - __executable_start) >> 10));
+    mem_report("al arrancar");
+    /* hilo con pila grande: el C traducido anida mucho (funciones de miles de instrucciones) */
+    SceUID th = sceKernelCreateThread("fae", game_thread, 0x10000100, 4u << 20, 0, 0, NULL);
+    if (th < 0) { vr_log("no se pudo crear el hilo (%08x)\n", (unsigned)th); fin(3); }
+    sceKernelStartThread(th, 0, NULL);
+    sceKernelWaitThreadEnd(th, NULL, NULL);
+    fin(0);
+    return 0;
+}

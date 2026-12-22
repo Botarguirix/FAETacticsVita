@@ -1,0 +1,563 @@
+/* Arnes de PC: ejecuta el juego traducido como programa de Windows de 32 bits, con
+   las DLL reales de Windows en lugar de la capa nativa de la Vita.
+   Uso: fae_h2.exe "<carpeta del juego>\fae_tactics.exe" [argumentos para el juego]
+   Registro: h2_log.txt en la carpeta actual (importaciones llamadas, trampas).
+   - Carga y reubica la imagen del exe (imgload.c) y rellena la IAT con direcciones ficticias que
+     dispatch() convierte en imp_* (h2_imports.c: puentes a las DLL reales).
+   - Escribe en cada funcion de la copia de .text un `call _h2_enter`, para que Windows pueda
+     llamar a funciones del juego (procedimiento de ventana, hilos...).
+   - El juego corre en un hilo con pila grande: esa pila es la pila emulada (ver h2_asm.S). */
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <windows.h>
+#include <intrin.h>
+#include "../x86rt.h"
+#include "../imgload.h"
+#include "../fae_addr.h"
+static int high_on;  /* H2_HIGHMEM (definicion mas abajo) */
+
+X86_TLS uint32_t g_esp, g_fs[16], g_fpucw = 0x27F;
+X86_TLS double g_fpr[8];
+X86_TLS uint32_t g_ftop, g_fsw;
+void h2_log(const char *fmt, ...);
+X86_TLS uint32_t g_trace[64], g_trace_n;
+static void dump_trace(void) {
+    h2_log("rastro (ultimas funciones traducidas, la mas reciente al final):");
+    uint32_t n = g_trace_n, k = n > 64 ? n - 64 : 0;
+    for (; k < n; k++) h2_log(" %x", (unsigned)g_trace[k & 63u]);
+    h2_log("\n");
+}
+
+typedef struct { uint32_t s2_top, esp_out; double fpret; uint32_t has_fp, tmp_eax; uint8_t *s2; } h2t;  /* desplazamientos usados en h2_asm.S */
+uint64_t h2_call_real(h2t *t, uint32_t emu_esp, uint32_t ecx, uint32_t edx, void *fn);
+void h2_enter(void);
+void imp_init(void);
+const char *imp_name(uint32_t a);
+
+static DWORD tls_idx;
+static img_info img;
+static FILE *logf;
+static char game_exe[MAX_PATH];
+static WCHAR game_exe_w[MAX_PATH];
+static CRITICAL_SECTION log_cs;
+#define S2_SIZE (64u << 20)
+
+void h2_log(const char *fmt, ...) {
+    va_list ap;
+    EnterCriticalSection(&log_cs);
+    va_start(ap, fmt);
+    vfprintf(logf, fmt, ap);
+    va_end(ap);
+    fflush(logf);
+    LeaveCriticalSection(&log_cs);
+}
+
+/* Estado del hilo: la pila S2 para el codigo C y el bloque fs: emulado (TEB). */
+h2t *h2_self(void) {
+    h2t *t = TlsGetValue(tls_idx);
+    if (t) return t;
+    t = calloc(1, sizeof *t);
+    t->s2 = VirtualAlloc(NULL, S2_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!t->s2) { h2_log("sin memoria para la pila S2\n"); ExitProcess(3); }
+    t->s2_top = (uint32_t)(uintptr_t)(t->s2 + S2_SIZE - 64);
+    g_fs[0] = 0xFFFFFFFFu;                         /* fin de la cadena SEH */
+    g_fs[1] = (uint32_t)__readfsdword(4);          /* limites de la pila real (S1) */
+    g_fs[2] = (uint32_t)__readfsdword(8);
+    g_fs[6] = (uint32_t)(uintptr_t)&g_fs[0];       /* fs:[0x18]: el propio bloque */
+    g_fs[9] = GetCurrentThreadId();                /* fs:[0x24] */
+    g_fs[12] = (uint32_t)__readfsdword(0x30);      /* fs:[0x30]: el PEB real */
+    g_fpucw = 0x27F;
+    TlsSetValue(tls_idx, t);
+    h2_log("hilo %lu: pila S2 en %p\n", GetCurrentThreadId(), t->s2);
+    return t;
+}
+
+/* Depuracion (X86C_LOGRET de x86c.py): argumentos y valor de vuelta de funciones concretas */
+/* ultimas 40 llamadas a funciones integradas (YYGML_CallLegacyFunction 0x5549FD0): se vuelcan con YYError */
+static char call_ring[40][200];
+static uint32_t call_k;
+static void rv_text(char *o, size_t n, uint32_t rv) {
+    uint32_t k = LD32(rv + 12) & 0xFFFFFFu;
+    if (k == 1 && LD32(rv) && LD32(LD32(rv))) {  /* STRING: RefString -> char* */
+        const char *c = P(LD32(LD32(rv))); size_t j = 0; o[j++] = 34;
+        for (; *c && j < n - 3 && j < 40; c++) o[j++] = (*c >= 32 && *c < 127) ? *c : '?';
+        o[j++] = 34; o[j] = 0;
+    } else if (k == 0 || k == 13) snprintf(o, n, "%g", LDD(rv));
+    else snprintf(o, n, "k%x:%08x", (unsigned)k, (unsigned)LD32(rv));
+}
+void h2_gmlstack_init(void);
+static void dump_calls(void) {
+    h2_log("ultimas llamadas a funciones integradas (la mas reciente al final):\n");
+    for (uint32_t k = call_k > 40 ? call_k - 40 : 0; k < call_k; k++) h2_log("  %s\n", call_ring[k % 40]);
+}
+static void log_str(const char *what, uint32_t p) {
+    MEMORY_BASIC_INFORMATION mb;
+    if (!p || !VirtualQuery(P(p), &mb, sizeof mb) || mb.State != MEM_COMMIT) return;
+    char txt[400]; int k = 0;
+    for (const char *c = P(p); *c && k < 399; c++) txt[k++] = (*c >= 32 && *c < 127) ? *c : '.';
+    txt[k] = 0;
+    h2_log("    %s: %s\n", what, txt);
+}
+void h2_logargs(uint32_t f, uint32_t esp, uint32_t ecx, uint32_t edx) {
+    if (FAE_CALLLEGACY && f == FAE_CALLLEGACY) {  /* CallLegacyFunction(self, other, result, argc, id, args**) */
+        uint32_t argc = LD32(esp + 16), id = LD32(esp + 20), args = LD32(esp + 24);
+        uint32_t tab = (FAE_FNTABLE ? LD32(D(FAE_FNTABLE)) : 0), ent = tab + id * 0x4Cu;  /* la tabla se reserva al arrancar: puntero */
+        char nm[40] = "?";
+        MEMORY_BASIC_INFORMATION mb;
+        if (tab && VirtualQuery(P(ent), &mb, sizeof mb) && mb.State == MEM_COMMIT) {
+            const char *c = P(ent); int j = 0;  /* nombre dentro de la entrada */
+            for (; j < 39 && c[j] >= 32 && c[j] < 127; j++) nm[j] = c[j];
+            nm[j] = 0; if (!j) { uint32_t q = LD32(ent); if (q && VirtualQuery(P(q), &mb, sizeof mb) && mb.State == MEM_COMMIT) {
+                c = P(q); for (j = 0; j < 39 && c[j] >= 32 && c[j] < 127; j++) nm[j] = c[j]; nm[j] = 0; } }
+        }
+        char *o = call_ring[call_k++ % 40]; int n = 0;
+        n += snprintf(o + n, 200 - n, "#%u %s(", (unsigned)id, nm);
+        for (uint32_t k = 0; k < argc && k < 3 && n < 180; k++) {
+            char t[64]; rv_text(t, sizeof t, LD32(args + 4 * k));
+            n += snprintf(o + n, 200 - n, "%s%s", k ? ", " : "", t);
+        }
+        snprintf(o + n, 200 - n, ")");
+        if (getenv("H2_CALLS")) h2_log("  llamada %s\n", o);  /* todas, para comparar con la Vita */
+        { const char *at = getenv("H2_TRACE_AT");  /* rastro de funciones traducidas en esa llamada */
+          static int done; if (at && !done && strstr(o, at)) { done = 1; h2_log("H2_TRACE_AT %s:\n", o); dump_trace(); } }
+    }
+    if (FAE_YYERROR && f == FAE_YYERROR) {  /* YYError(fmt, ...): el mensaje de error de GML */
+        dump_calls();
+        dump_trace();
+        uint32_t fmt = LD32(esp + 4);
+        log_str("YYError formato", fmt);
+        if (fmt && strstr((const char *)P(fmt), "%s")) log_str("YYError argumento 1", LD32(esp + 8));
+        uint32_t a1 = LD32(esp + 8);
+        if (a1) { h2_log("    bytes del argumento 1 (%08x):", (unsigned)a1);
+                  for (int k = 0; k < 24; k++) h2_log(" %02x", (unsigned)LD8(a1 + k)); h2_log("\n"); }
+    }
+    h2_log("  > %x(%x, %x, %x, %x) ecx=%x edx=%x\n", (unsigned)f, (unsigned)LD32(esp + 4), (unsigned)LD32(esp + 8),
+           (unsigned)LD32(esp + 12), (unsigned)LD32(esp + 16), (unsigned)ecx, (unsigned)edx);
+}
+void h2_logret(uint32_t f, uint32_t at, uint32_t eax) {
+    h2_log("  < %x devuelve %x (ret en %x)\n", (unsigned)f, (unsigned)eax, (unsigned)at);
+}
+
+/* Llamada de codigo real a una funcion del juego (salto de entrada en la copia de .text). */
+uint64_t h2_enter_c(uint32_t stub_ret, uint32_t emu_esp, uint32_t ecx, uint32_t edx) {
+    h2t *t = TlsGetValue(tls_idx);
+    uint32_t a = stub_ret - 5;
+    xfn f = dispatch(a);
+    uint64_t r = f(emu_esp, ecx, edx);
+    t->esp_out = g_esp;
+    return r;
+}
+
+/* Puente a una importacion real: la resuelve la primera vez y la llama sobre la pila emulada. */
+static volatile LONG n_imp_calls;
+/* ultimas 16 importaciones de cada hilo, con sus 3 primeros argumentos (se vuelcan en cada excepcion) */
+static X86_TLS const char *imp_ring_n[16];
+static X86_TLS uint32_t imp_ring_a[16][3], imp_ring_k;
+static void dump_imports(void) {
+    h2_log("ultimas importaciones del hilo (la mas reciente al final):\n");
+    for (uint32_t k = imp_ring_k > 16 ? imp_ring_k - 16 : 0; k < imp_ring_k; k++)
+        h2_log("  %s(%x, %x, %x)\n", imp_ring_n[k & 15], (unsigned)imp_ring_a[k & 15][0],
+               (unsigned)imp_ring_a[k & 15][1], (unsigned)imp_ring_a[k & 15][2]);
+}
+uint64_t h2_real(uint32_t esp, uint32_t ecx, uint32_t edx, void **slot, const char *dll, const char *fn, int i) {
+    if (!*slot) {
+        HMODULE m = LoadLibraryA(dll);
+        void *p = m ? (void *)GetProcAddress(m, (fn[0] == '#') ? MAKEINTRESOURCEA(atoi(fn + 1)) : fn) : NULL;
+        h2_log("importacion %d %s!%s -> %p\n", i, dll, fn, p);
+        if (!p) { h2_log("  no se encuentra: TRAP\n"); TRAP(0xFFF00000u + 16u * i); }
+        *slot = p;
+    }
+    if (InterlockedIncrement(&n_imp_calls) <= 2000) h2_log("  llamada %s!%s\n", dll, fn);
+    { uint32_t k = imp_ring_k++ & 15; imp_ring_n[k] = fn;
+      imp_ring_a[k][0] = LD32(esp + 4); imp_ring_a[k][1] = LD32(esp + 8); imp_ring_a[k][2] = LD32(esp + 12); }
+    h2t *t = h2_self();
+    uint64_t r = h2_call_real(t, esp, ecx, edx, *slot);
+    g_esp = t->esp_out;
+    if (t->has_fp) FPUSH(t->fpret);  /* devolvio un double en el st(0) real */
+    return r;
+}
+
+/* Sustituciones: el juego busca data.win junto a "su" exe. */
+uint64_t imp_KERNEL32_GetModuleFileNameW(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    HMODULE m = (HMODULE)(uintptr_t)LD32(esp + 4);
+    WCHAR *buf = P(LD32(esp + 8));
+    DWORD n = LD32(esp + 12), r;
+    if (m == NULL || m == GetModuleHandleW(NULL)) {
+        r = (DWORD)wcslen(game_exe_w);
+        if (r >= n) r = n ? n - 1 : 0;
+        memcpy(buf, game_exe_w, r * 2); if (n) buf[r] = 0;
+    } else r = GetModuleFileNameW(m, buf, n);
+    g_esp = esp + 4 + 12;
+    return r;
+}
+uint64_t imp_KERNEL32_GetModuleFileNameA(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    HMODULE m = (HMODULE)(uintptr_t)LD32(esp + 4);
+    char *buf = P(LD32(esp + 8));
+    DWORD n = LD32(esp + 12), r;
+    if (m == NULL || m == GetModuleHandleW(NULL)) {
+        r = (DWORD)strlen(game_exe);
+        if (r >= n) r = n ? n - 1 : 0;
+        memcpy(buf, game_exe, r); if (n) buf[r] = 0;
+    } else r = GetModuleFileNameA(m, buf, n);
+    g_esp = esp + 4 + 12;
+    return r;
+}
+
+/* Mando simulado: H2_PAD="fotograma:botones hex[:duracion[:lx:ly]],..." (XINPUT_GAMEPAD; con el, el mando 0 esta conectado) */
+static DWORD WINAPI pad_state(DWORD i, uint8_t *o) {
+    extern LONG h2_frame(void); if (i) return 1167;
+    static DWORD pk; pk++; memset(o, 0, 16); memcpy(o, &pk, 4); LONG f = h2_frame();
+    for (const char *e = getenv("H2_PAD"); e && *e; e = strchr(e, ',') ? strchr(e, ',') + 1 : NULL) {
+        int at = 0, d = 6, x = 0, y = 0; unsigned b = 0; sscanf(e, "%d:%x:%d:%d:%d", &at, &b, &d, &x, &y);
+        if (f >= at && f < at + d) { uint16_t w; memcpy(&w, o + 4, 2); w |= b & 0xFFFF; memcpy(o + 4, &w, 2); if (b >> 16) o[7] = 255; int16_t s[2] = {(int16_t)x, (int16_t)y}; if (x || y) memcpy(o + 8, s, 4); }
+    }
+    return 0;
+}
+static DWORD WINAPI pad_set(DWORD i, void *v) { (void)v; return i ? 1167 : 0; }
+static DWORD WINAPI pad_caps(DWORD i, DWORD fl, uint8_t *c) { (void)fl; if (i) return 1167; memset(c, 0xFF, 20); c[0] = c[1] = 1; c[2] = c[3] = 0; memset(c + 16, 0, 4); return 0; }
+static FARPROC h2_pad_proc(const char *n) {
+    if (!getenv("H2_PAD")) return NULL;
+    return !strcmp(n, "XInputGetState") ? (FARPROC)(void *)pad_state : !strcmp(n, "XInputSetState") ? (FARPROC)(void *)pad_set : !strcmp(n, "XInputGetCapabilities") ? (FARPROC)(void *)pad_caps : NULL;
+}
+/* GetProcAddress: se registra que nombre pide el juego (la CRT busca APIs opcionales). */
+uint64_t imp_KERNEL32_GetProcAddress(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    HMODULE m = (HMODULE)(uintptr_t)LD32(esp + 4);
+    uint32_t n = LD32(esp + 8);
+    FARPROC p = GetProcAddress(m, (LPCSTR)(uintptr_t)n);
+    if (n >> 16) { FARPROC q = h2_pad_proc((const char *)(uintptr_t)n); if (q) p = q; }
+    char mod[MAX_PATH] = "?";
+    GetModuleFileNameA(m, mod, MAX_PATH);
+    const char *base = strrchr(mod, 92); base = base ? base + 1 : mod;
+    if (n >> 16) h2_log("  GetProcAddress(%s, %s) = %p\n", base, (const char *)(uintptr_t)n, (void *)p);
+    else h2_log("  GetProcAddress(%s, #%u) = %p\n", base, (unsigned)n, (void *)p);
+    g_esp = esp + 4 + 8;
+    return (uint32_t)(uintptr_t)p;
+}
+
+/* WriteFile: se registra lo que escribe el juego (su registro de errores, la consola). */
+uint64_t imp_KERNEL32_WriteFile(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    HANDLE h = (HANDLE)(uintptr_t)LD32(esp + 4);
+    const char *buf = P(LD32(esp + 8));
+    DWORD n = LD32(esp + 12), done = 0;
+    char txt[256]; DWORD k = n < 255 ? n : 255;
+    for (DWORD i = 0; i < k; i++) txt[i] = (buf[i] >= 32 && buf[i] < 127) ? buf[i] : '.';
+    txt[k] = 0;
+    h2_log("  WriteFile(%p, %lu bytes): %s\n", (void *)h, (unsigned long)n, txt);
+    { extern uint32_t vr_pool_used(void);  /* H2_HIGHMEM: heap vivo del juego en cada mensaje */
+      if (high_on > 0) h2_log("    heap vivo: %u KiB\n", (unsigned)(vr_pool_used() >> 10)); }
+    BOOL r = WriteFile(h, buf, n, &done, (LPOVERLAPPED)(uintptr_t)LD32(esp + 20));
+    if (LD32(esp + 16)) ST32(LD32(esp + 16), done);
+    g_esp = esp + 4 + 20;
+    return (uint32_t)r;
+}
+
+/* D3D11CreateDevice: la real y, con H2_D3D, ganchos para registrar lo que manda el juego (h2_d3dlog.c) */
+char h2_start_dir[MAX_PATH];
+uint64_t imp_d3d11_D3D11CreateDevice(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    typedef HRESULT (WINAPI *fn)(void *, int, HMODULE, UINT, const void *, UINT, UINT, void **, void *, void **);
+    fn f = (fn)(void *)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
+    uint32_t a[10]; for (int i = 0; i < 10; i++) a[i] = LD32(esp + 4 + 4 * i);
+    HRESULT r = f(P(a[0]), (int)a[1], (HMODULE)P(a[2]), a[3], P(a[4]), a[5], a[6], (void **)P(a[7]), P(a[8]), (void **)P(a[9]));
+    extern void h2_d3d_hook(void *, void *);
+    if (SUCCEEDED(r) && a[7] && a[9]) h2_d3d_hook(P(LD32(a[7])), P(LD32(a[9])));
+    g_esp = esp + 4 + 40;
+    return (uint32_t)r;
+}
+
+/* LoadLibraryW: con H2_NOSTEAM=1 steam_api.dll "no existe", como en la Vita (el juego sigue sin Steam
+   gracias a rtn_56ac1a0); sirve para reproducir en PC los caminos del GML sin Steam. */
+uint64_t imp_KERNEL32_LoadLibraryW(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    const wchar_t *n = (const wchar_t *)P(LD32(esp + 4));
+    HMODULE m;
+    if (getenv("H2_NOSTEAM") && n && wcsstr(n, L"steam_api")) { m = NULL; SetLastError(126); h2_log("  LoadLibraryW(steam_api) -> NULL (H2_NOSTEAM)\n"); }
+    else m = LoadLibraryW(n);
+    g_esp = esp + 4 + 4;
+    return (uint32_t)(uintptr_t)m;
+}
+
+/* H2_GMLSTACK=<direccion hex>: cada vez que el GML llama a esa funcion integrada, deja en el registro la pila de GML */
+void dispatch_override(uint32_t a, xfn f);
+static xfn gs_orig;
+void h2_gmlstack(void) {
+    uint32_t q = LD32(D(FAE_GMLSTACK)); h2_log("pila de GML:\n");
+    for (int g = 0; q && g < 24 && !IsBadReadPtr(P(q), 12); g++, q = LD32(q)) { uint32_t nm = LD32(q + 4); h2_log("  %s linea %d\n", nm && !IsBadStringPtrA(P(nm), 80) ? (const char *)P(nm) : "?", (int)LD32(q + 8)); }
+}
+static uint64_t gs_hook(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    uint32_t n = LD32(esp + 16), a = LD32(esp + 20); h2_gmlstack();
+    for (uint32_t i = 0; i < n && i < 6; i++) { char t[200]; rv_text(t, sizeof t, a + 16 * i); h2_log("    arg %u: %s\n", (unsigned)i, t); }
+    return gs_orig(esp, ecx, edx);
+}
+void h2_gmlstack_init(void) { const char *e = getenv("H2_GMLSTACK"); if (e) { uint32_t a = strtoul(e, NULL, 16); gs_orig = dispatch(a); dispatch_override(a, gs_hook); } }
+
+/* Teclado: el juego consulta el estado de las teclas directamente (moverse en menus y en combate),
+   asi que las teclas programadas (H2_KEYS, h2_present.c) tienen que verse tambien aqui. */
+extern volatile uint8_t h2_keys_down[256];
+uint64_t imp_USER32_GetKeyState(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    int vk = (int)LD32(esp + 4);
+    SHORT r = GetKeyState(vk);
+    if (vk >= 0 && vk < 256 && h2_keys_down[vk]) r |= (SHORT)0x8000;
+    g_esp = esp + 4 + 4;
+    return (uint16_t)r;
+}
+uint64_t imp_USER32_GetAsyncKeyState(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    int vk = (int)LD32(esp + 4);
+    SHORT r = GetAsyncKeyState(vk);
+    if (vk >= 0 && vk < 256 && h2_keys_down[vk]) r |= (SHORT)0x8000;
+    g_esp = esp + 4 + 4;
+    return (uint16_t)r;
+}
+
+/* Excepciones (accesos invalidos en el codigo C): se registran antes de que el proceso muera. */
+static LONG CALLBACK veh(EXCEPTION_POINTERS *e) {
+    DWORD c = e->ExceptionRecord->ExceptionCode;
+    if (c == 0x406D1388 || c == DBG_PRINTEXCEPTION_C || c == 0x4001000Au) return EXCEPTION_CONTINUE_SEARCH;  /* nombres de hilo, OutputDebugString */
+    if (c == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2 && getenv("H2_TEXT_NOREAD")) {
+        uint8_t *lo = img.base + (img.text_lo - img.base0), *hi = lo + (img.text_hi - img.text_lo);
+        uint8_t *a = (uint8_t *)e->ExceptionRecord->ExceptionInformation[1];
+        if (a >= lo && a < hi) {  /* lectura de .text como datos: se anota, la pagina pasa a legible */
+            DWORD old;
+            h2_log("LECTURA DE .text: %08x (sin reubicar %08x) desde eip %08lx\n", (unsigned)(uintptr_t)a,
+                   (unsigned)((uintptr_t)a - g_delta), (unsigned long)e->ContextRecord->Eip);
+            dump_trace();
+            VirtualProtect((void *)((uintptr_t)a & ~0xFFFu), 4096, PAGE_EXECUTE_READ, &old);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    h2_log("EXCEPCION %08lx en eip %08lx (hilo %lu)", c, (unsigned long)e->ContextRecord->Eip, GetCurrentThreadId());
+    if (c == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2)
+        h2_log(" %s %08lx", e->ExceptionRecord->ExceptionInformation[0] ? "escribiendo" : "leyendo",
+               (unsigned long)e->ExceptionRecord->ExceptionInformation[1]);
+    HMODULE m = NULL; char mod[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)(uintptr_t)e->ContextRecord->Eip, &m)) GetModuleFileNameA(m, mod, MAX_PATH);
+    const char *b = strrchr(mod, 92); b = b ? b + 1 : mod;
+    h2_log(" [%s+%lx] esp %08lx ebp %08lx eax %08lx ecx %08lx edx %08lx\n", b,
+           (unsigned long)(e->ContextRecord->Eip - (DWORD)(uintptr_t)m),
+           (unsigned long)e->ContextRecord->Esp, (unsigned long)e->ContextRecord->Ebp,
+           (unsigned long)e->ContextRecord->Eax, (unsigned long)e->ContextRecord->Ecx, (unsigned long)e->ContextRecord->Edx);
+    if (c == 0xE06D7363u && e->ExceptionRecord->NumberParameters >= 3) {
+        /* throw de C++ (MSVC): [1] objeto, [2] ThrowInfo -> +0xC CatchableTypeArray -> [1] tipo -> +4 TypeDescriptor -> +8 nombre */
+        uint32_t obj = (uint32_t)e->ExceptionRecord->ExceptionInformation[1];
+        uint32_t ti = (uint32_t)e->ExceptionRecord->ExceptionInformation[2];
+        uint32_t cta = ti ? LD32(ti + 0xC) : 0, ct = cta ? LD32(cta + 4) : 0, td = ct ? LD32(ct + 4) : 0;
+        h2_log("  throw de C++: objeto %08x, tipo %s\n", (unsigned)obj, td ? (const char *)P(td + 8) : "?");
+        if (obj) h2_log("  primeras palabras del objeto: %08x %08x %08x %08x\n", (unsigned)LD32(obj), (unsigned)LD32(obj + 4),
+                        (unsigned)LD32(obj + 8), (unsigned)LD32(obj + 12));
+        dump_trace();
+        dump_imports();
+    }
+    if (c == EXCEPTION_ACCESS_VIOLATION) {
+        dump_trace();
+        dump_imports();
+        /* pila C (S2): valores que caen en el codigo de fae_h2.exe = direcciones de vuelta de
+           funciones traducidas (se resuelven con nm: rva = valor - base del exe) */
+        HMODULE me = GetModuleHandleA(NULL);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((uint8_t *)me + ((IMAGE_DOS_HEADER *)me)->e_lfanew);
+        uint32_t lo = (uint32_t)(uintptr_t)me, hi = lo + nt->OptionalHeader.SizeOfImage;
+        uint32_t *sp = (uint32_t *)(uintptr_t)e->ContextRecord->Esp;
+        h2_log("pila C (rva):");
+        int n = 0;
+        MEMORY_BASIC_INFORMATION mb;
+        uint32_t *end = sp;  /* fin de la zona reservada: no leer mas alla (antes se caia aqui mismo) */
+        if (VirtualQuery(sp, &mb, sizeof mb) && mb.State == MEM_COMMIT) end = (uint32_t *)((uint8_t *)mb.BaseAddress + mb.RegionSize);
+        for (int i = 0; i < 4096 && n < 40 && sp + i < end; i++) {
+            uint32_t v = sp[i];
+            if (v >= lo + 0x1000 && v < hi) { h2_log(" %x", v - lo); n++; }
+        }
+        h2_log("\n");
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void TRAP(uint32_t a) {
+    const char *n = imp_name(a);
+    h2_log("TRAP en %08x %s (hilo %lu)\n", (unsigned)a, n ? n : "", GetCurrentThreadId());
+    dump_trace();
+    fprintf(stderr, "TRAP %08x %s\n", (unsigned)a, n ? n : "");
+    ExitProcess(1);
+}
+void UNIMPL(uint32_t a) {
+    h2_log("UNIMPL en %08x (instruccion sin traducir)\n", (unsigned)a);
+    dump_trace();
+    fprintf(stderr, "UNIMPL %08x\n", (unsigned)a);
+    ExitProcess(1);
+}
+extern X86_TLS uint32_t g_dispatch_miss;
+uint64_t dispatch_miss(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    uint32_t a = g_dispatch_miss;
+    if (a < (uint32_t)(uintptr_t)img.base || a >= (uint32_t)(uintptr_t)img.base + img.size) {
+        /* fuera de la imagen: codigo nativo (lo que devuelve GetProcAddress, callbacks de DLL) */
+        static volatile LONG n_native;
+        if (InterlockedIncrement(&n_native) <= 200) h2_log("  llamada nativa a %08x\n", (unsigned)a);
+        h2t *t = h2_self();
+        uint64_t r = h2_call_real(t, esp, ecx, edx, (void *)(uintptr_t)a);
+        g_esp = t->esp_out;
+        if (t->has_fp) FPUSH(t->fpret);  /* devolvio un double en el st(0) real */
+        return r;
+    }
+    h2_log("dispatch: direccion desconocida %08x (sin reubicar: %08x)\n", (unsigned)g_dispatch_miss, (unsigned)(g_dispatch_miss - g_delta));
+    TRAP(g_dispatch_miss);
+    return 0;
+}
+
+/* Saltos de entrada: `call _h2_enter` en cada funcion traducida de la copia de .text (si hay 5
+   bytes hasta la siguiente; si no, int3: una retrollamada ahi pararia el programa). */
+extern const uint32_t h2_entries[];
+extern const uint32_t h2_nentries;
+static void write_stubs(void) {
+    DWORD old;
+    uint8_t *lo = img.base + (img.text_lo - img.base0);
+    VirtualProtect(lo, img.text_hi - img.text_lo, PAGE_EXECUTE_READWRITE, &old);
+    uint32_t n5 = 0, n1 = 0;
+    for (uint32_t i = 0; i < h2_nentries; i++) {
+        uint32_t a = h2_entries[i], nx = i + 1 < h2_nentries ? h2_entries[i + 1] : img.text_hi;
+        uint8_t *p = img.base + (a - img.base0);
+        if (nx - a >= 5) {
+            int32_t rel = (int32_t)((uintptr_t)h2_enter - (uintptr_t)(p + 5));
+            p[0] = 0xE8; memcpy(p + 1, &rel, 4); n5++;
+        } else { p[0] = 0xCC; n1++; }
+    }
+    FlushInstructionCache(GetCurrentProcess(), lo, img.text_hi - img.text_lo);
+    h2_log("saltos de entrada: %u (y %u int3 en funciones de menos de 5 bytes)\n", n5, n1);
+    /* H2_TEXT_NOREAD=1: .text solo ejecutable. Si el codigo traducido nunca lee esos bytes como
+       datos, en la Vita no hace falta cargarlos (84 MiB) y ese hueco puede ser heap del juego.
+       Cada lectura salta como excepcion (VEH: direccion, rastro) y se deja pasar. */
+    if (getenv("H2_TEXT_NOREAD")) {
+        VirtualProtect(lo, img.text_hi - img.text_lo, PAGE_EXECUTE, &old);
+        h2_log(".text solo ejecutable (H2_TEXT_NOREAD)\n");
+    }
+}
+
+static uint8_t *alloc_img(uint32_t n) {
+    /* H2_HIGHMEM=1: imagen por encima de 0x80000000, como en la Vita (punteros "negativos") */
+    DWORD f = MEM_RESERVE | MEM_COMMIT | (getenv("H2_HIGHMEM") ? MEM_TOP_DOWN : 0);
+    return VirtualAlloc(NULL, n, f, PAGE_READWRITE);
+}
+
+/* H2_HIGHMEM=1: el heap del proceso (HeapAlloc y con el la CRT y GameMaker) sale de una zona alta
+   con el asignador de la Vita (tools/vita_run/pool.c), cabecera de 16 bytes con el tamano pedido. */
+void vr_log(const char *fmt, ...) { va_list a; va_start(a, fmt); char b[512]; vsnprintf(b, sizeof b, fmt, a); va_end(a); h2_log("%s", b); }
+void vr_pool_init(uint8_t *a, uint8_t *b);
+void *vr_pool_alloc(uint32_t n);
+void vr_pool_free(void *p);
+int vr_pool_owns(const void *p);
+static int high_on = -1;
+static CRITICAL_SECTION high_cs;
+static int high(void) {
+    if (high_on < 0) {
+        high_on = getenv("H2_HIGHMEM") != NULL;
+        if (high_on) {
+            InitializeCriticalSection(&high_cs);
+            uint32_t sz = 1200u << 20;
+            uint8_t *p = VirtualAlloc(NULL, sz, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
+            if (!p) { h2_log("H2_HIGHMEM: sin zona alta\n"); high_on = 0; }
+            else { vr_pool_init(p, p + sz); h2_log("H2_HIGHMEM: heap en %p\n", p); }
+        }
+    }
+    return high_on;
+}
+static uint32_t high_alloc(uint32_t n, int zero) {
+    EnterCriticalSection(&high_cs);
+    uint8_t *p = vr_pool_alloc(n + 16);
+    LeaveCriticalSection(&high_cs);
+    if (!p) return 0;
+    if (zero) memset(p, 0, n + 16);
+    memcpy(p + 8, &n, 4);
+    return (uint32_t)(uintptr_t)(p + 16);
+}
+uint64_t imp_KERNEL32_HeapAlloc(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    uint32_t r;
+    if (high()) r = high_alloc(LD32(esp + 12), (LD32(esp + 8) & 8u) != 0);
+    else r = (uint32_t)(uintptr_t)HeapAlloc((HANDLE)(uintptr_t)LD32(esp + 4), LD32(esp + 8), LD32(esp + 12));
+    g_esp = esp + 4 + 12;
+    return r;
+}
+uint64_t imp_KERNEL32_HeapFree(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    void *a = P(LD32(esp + 12)); BOOL r = TRUE;
+    if (high() && a && vr_pool_owns(a)) { EnterCriticalSection(&high_cs); vr_pool_free((uint8_t *)a - 16); LeaveCriticalSection(&high_cs); }
+    else if (a) r = HeapFree((HANDLE)(uintptr_t)LD32(esp + 4), LD32(esp + 8), a);
+    g_esp = esp + 4 + 12;
+    return (uint32_t)r;
+}
+uint64_t imp_KERNEL32_HeapSize(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    void *a = P(LD32(esp + 12)); uint32_t r;
+    if (high() && a && vr_pool_owns(a)) memcpy(&r, (uint8_t *)a - 8, 4);
+    else r = (uint32_t)HeapSize((HANDLE)(uintptr_t)LD32(esp + 4), LD32(esp + 8), a);
+    g_esp = esp + 4 + 12;
+    return r;
+}
+uint64_t imp_KERNEL32_HeapReAlloc(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx;
+    uint32_t flags = LD32(esp + 8), n = LD32(esp + 16); void *a = P(LD32(esp + 12)); uint32_t r;
+    if (high() && a && vr_pool_owns(a)) {
+        uint32_t old; memcpy(&old, (uint8_t *)a - 8, 4);
+        r = high_alloc(n, 0);
+        if (r) { memcpy(P(r), a, old < n ? old : n); if ((flags & 8u) && n > old) memset((uint8_t *)P(r) + old, 0, n - old);
+                 EnterCriticalSection(&high_cs); vr_pool_free((uint8_t *)a - 16); LeaveCriticalSection(&high_cs); }
+    } else if (high() && !a) r = high_alloc(n, (flags & 8u) != 0);
+    else r = (uint32_t)(uintptr_t)HeapReAlloc((HANDLE)(uintptr_t)LD32(esp + 4), flags, a, n);
+    g_esp = esp + 4 + 16;
+    return r;
+}
+
+static DWORD WINAPI game_thread(LPVOID arg) {
+    (void)arg;
+    void (*entry)(void) = (void (*)(void))(uintptr_t)(img.entry + g_delta);
+    h2_log("saltando al punto de entrada %08x (reubicado %08x)\n", (unsigned)img.entry, (unsigned)(img.entry + g_delta));
+    entry();  /* el salto de entrada lo lleva al codigo traducido; la CRT acaba en ExitProcess */
+    h2_log("el punto de entrada ha vuelto\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    InitializeCriticalSection(&log_cs);
+    logf = fopen("h2_log.txt", "w");
+    if (argc < 2) { fprintf(stderr, "uso: %s <ruta de fae_tactics.exe>\n", argv[0]); return 2; }
+    GetFullPathNameA(argv[1], MAX_PATH, game_exe, NULL);
+    MultiByteToWideChar(CP_ACP, 0, game_exe, -1, game_exe_w, MAX_PATH);
+    FILE *f = fopen(game_exe, "rb");
+    if (!f) { fprintf(stderr, "no se puede abrir %s\n", game_exe); return 2; }
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    uint8_t *file = malloc(sz);
+    if (fread(file, 1, sz, f) != (size_t)sz) return 2;
+    fclose(f);
+    int e = img_load(file, (uint32_t)sz, alloc_img, &img);
+    free(file);
+    if (e) { fprintf(stderr, "img_load: error %d\n", e); return 2; }
+    h2_log("imagen en %p (g_delta %08x), %u reubicaciones, .text %08x-%08x\n", img.base, (unsigned)g_delta, img.nrelocs, img.text_lo, img.text_hi);
+    imp_init(); h2_gmlstack_init();
+    write_stubs();
+    GetCurrentDirectoryA(MAX_PATH, h2_start_dir);
+    { extern void h2_home_init(const char *); h2_home_init(h2_start_dir); }
+    { extern void h2_present_init(void); h2_present_init(); }  /* fotogramas a work/h2/frames */
+    tls_idx = TlsAlloc();
+    AddVectoredExceptionHandler(1, veh);
+    /* la carpeta del juego como carpeta actual (data.win, audiogroups, opciones) */
+    char dir[MAX_PATH]; strcpy(dir, game_exe);
+    char *sl = strrchr(dir, '\\'); if (sl) { *sl = 0; SetCurrentDirectoryA(dir); }
+    HANDLE th = CreateThread(NULL, 64u << 20, game_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    WaitForSingleObject(th, INFINITE);
+    return 0;
+}
+/* esp que el traductor daba por conocido y no coincide (abi.py): nunca deberia salir */
+void h2_badesp(uint32_t at, uint32_t esp, uint32_t real) {
+    static uint32_t n; if (n++ < 60) h2_log("PILA: tras llamar a %x se esperaba %08x y es %08x\n", (unsigned)at, (unsigned)esp, (unsigned)real);
+}
+uint32_t h2_null(uint32_t v, uint32_t at) {  /* X86_NULL: tampoco deberia salir */
+    static uint32_t n; if (v && n++ < 20) h2_log("VARIABLES: tabla directa %08x en %x\n", (unsigned)v, (unsigned)at);
+    return v;
+}
