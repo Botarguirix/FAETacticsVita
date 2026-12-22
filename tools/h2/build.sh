@@ -17,11 +17,12 @@ gcc $H -w -c $W/h2_imports.c -o $W/h2_imports.o && gcc $H -w -c $W/h2_entries.c 
 # solo los objetos con su .c (al reorganizar funciones entre archivos quedan .o huerfanos)
 for o in $O/*.o; do b=${o##*/}; [ -e "$W/c/${b%.o}.c" ] || rm -f "$o"; done  # sin procesos: basename tardaba minutos
 ls $W/c/*.c | sed "s#^$W/c/#$O/#; s#\.c\$#.o#" > $W/objs.txt
-bash tools/engine_over.sh "gcc $H -w" $W/c $W/objs.txt $W/over 2b02030 2b25fb0 2ab7420 29b67f0 29b3990 2b23800 || exit 1
+bash tools/engine_over.sh "gcc $H -w" $W/c $W/objs.txt $W/over 2b02030 2b25fb0 2ab7420 29b67f0 29b3990 2b23800 2978f80 2979f90 2be2bdb || exit 1
 gcc $H -c tools/comun/sin_steam.c -o $W/sin_steam.o || exit 1
 gcc $H -c tools/comun/botones.c -o $W/botones.o || exit 1
+gcc $H ${VARP--DVARIABLES_PRUEBA} -c tools/comun/variables.c -o $W/variables.o || exit 1
 gcc $H -DCADENAS_PRUEBA -c tools/comun/cadenas.c -o $W/cadenas.o || exit 1
 t0=$(date +%s)
-gcc -o $W/fae_h2.exe -Wl,-Map=$W/fae_h2.map -Wl,--large-address-aware $W/h2.o $W/h2_present.o $W/pool.o $W/h2_d3dlog.o $W/h2_asm.o $W/imgload.o $W/h2_files.o $W/virtwin.o $W/sin_steam.o $W/cadenas.o $W/botones.o \
+gcc -o $W/fae_h2.exe -Wl,-Map=$W/fae_h2.map -Wl,--large-address-aware $W/h2.o $W/h2_present.o $W/pool.o $W/h2_d3dlog.o $W/h2_asm.o $W/imgload.o $W/h2_files.o $W/virtwin.o $W/sin_steam.o $W/cadenas.o $W/botones.o $W/variables.o \
     $W/dispatch.o $W/h2_imports.o $W/h2_entries.o @$W/objs.txt -ld3d11 -ldxguid -lwinmm 2>&1 | head -30
 echo "== enlace $(( $(date +%s) - t0 )) s: $(ls -la $W/fae_h2.exe 2>/dev/null | awk '{print $5}') bytes" | tee -a "$LOG"
