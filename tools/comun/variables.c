@@ -103,7 +103,7 @@ uint64_t f_29afee0(uint32_t esp, uint32_t ecx, uint32_t edx) {  /* comparar(a, b
 }
 /* --- memoria rapida de variables (varcache.h): las unicas funciones del motor que liberan el hueco de una variable --- */
 #define VC_AQUI
-#ifdef __vita__  /* banco de pruebas: cuantas variables se leen por paso y cuanto cuesta de verdad cada lectura (prof.c) */
+#if 0  /* 1: banco de pruebas, cuantas variables se leen por paso y cuanto cuesta de verdad cada lectura (prof.c); gasta */
 #define VC_BANCO
 #define VC_TRAZA 20000u
 static uint32_t vc_n, vc_graba = VC_TRAZA, vc_tz[VC_TRAZA][2];
@@ -145,7 +145,9 @@ void vc_check(uint32_t p, uint32_t t, uint32_t self, uint32_t esp) { cuenta((uin
 #define LIBERA(a) extern uint64_t orig_##a(uint32_t, uint32_t, uint32_t); \
     uint64_t f_##a(uint32_t esp, uint32_t ecx, uint32_t edx) { vc_gen++; uint64_t r = orig_##a(esp, ecx, edx); vc_gen++; return r; }
 LIBERA(29732f0) LIBERA(2979200) LIBERA(2993e00)
-#ifdef __vita__
+#ifndef VC_BANCO
+void vc_banco(uint32_t f) { (void)f; }
+#else
 unsigned sceKernelGetProcessTimeLow(void); void vr_log(const char *f, ...);
 void vc_banco(uint32_t fotogramas) {
     static uint8_t otra[1u << 20]; static int turno; const uint32_t n = vc_graba; volatile uint32_t x = 0; uint32_t t[7], s = 0, bien = 0;

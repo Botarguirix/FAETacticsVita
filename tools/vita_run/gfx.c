@@ -305,9 +305,18 @@ void vr_gfx_blend(const uint32_t *d) { memcpy(blend, d + 2, 32); }
 void vr_gfx_sampler(const uint32_t *d) { cur_linear = (d[0] & 0x14) == 0x14; cur_wrap = d[1] == 1; }
 void vr_gfx_topology(uint32_t t) { topo = t; }
 
+/* Recorte. vitaGL lo vuelve a preparar (un dibujo de toda la superficie) cada vez que se le pide, aunque no cambie. Solo se pide cuando cambia, y un
+   recorte que abarca toda la superficie es no tener recorte. q NULL: sin recorte */
+static int rec_si = -1, rec[4]; uint32_t vr_recortes;
+static void recorte(const int *q, int w, int h) {
+    if (q && q[0] <= 0 && q[1] <= 0 && q[0] + q[2] >= w && q[1] + q[3] >= h) q = NULL;
+    if (!q) { if (rec_si != 0) { glDisable(GL_SCISSOR_TEST); rec_si = 0; vr_recortes++; } return; }
+    if (rec_si == 1 && !memcmp(rec, q, sizeof rec)) return;
+    glScissor(q[0], q[1], q[2], q[3]); if (rec_si != 1) glEnable(GL_SCISSOR_TEST); rec_si = 1; memcpy(rec, q, sizeof rec); vr_recortes++;
+}
 void vr_gfx_clear(gtex *t, const float *c) {
     if (!ready || !target(t)) return;
-    glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1);
+    recorte(NULL, 0, 0); glColorMask(1, 1, 1, 1);
     int q[4]; rect(t, (const int[4]){0, 0, (int)t->w, (int)t->h}, q); glViewport(q[0], q[1], q[2], q[3]);
     glClearColor(c[0], c[1], c[2], c[3]); glClear(GL_COLOR_BUFFER_BIT);
 }
@@ -328,9 +337,10 @@ int vr_gfx_estado(uint32_t *o, int pon) {  /* copia (o repone) el estado que dej
     for (unsigned i = 0; i < sizeof E / sizeof *E; i++) { if (pon) memcpy(E[i].p, o + k, E[i].n); else memcpy(o + k, E[i].p, E[i].n); k += E[i].n / 4; }
     return (int)k;
 }
+gtex *vr_gfx_destino(void) { return cur_rt; }
 void vr_gfx_grupo(int modo, float z) {
     if (modo != gr_modo) {
-        if (modo == 1) { glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LEQUAL); glClearDepthf(1.0f); glClear(GL_DEPTH_BUFFER_BIT); }
+        if (modo == 1) { recorte(NULL, 0, 0); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LEQUAL); glClearDepthf(1.0f); glClear(GL_DEPTH_BUFFER_BIT); }
         else if (modo == 2) { glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
         else { glDepthMask(GL_TRUE); glDisable(GL_DEPTH_TEST); }
         gr_modo = modo;
@@ -339,7 +349,7 @@ void vr_gfx_grupo(int modo, float z) {
 }
 /* --- shaders del juego --- */
 typedef struct { char name[32]; int off, cols; GLint loc; } guni;
-struct gshader { uint8_t sum[16]; int idx, state, nu; guni u[32]; GLuint id; GLint m, fy, fz, s, sc, sv; int use_c; };  /* state: 0 sin compilar, 1 bien, -1 no */
+struct gshader { uint8_t sum[16]; int idx, state, nu; guni u[32]; GLuint id; GLint m, fy, fz, zk, s, sc, sv; int use_c; };  /* state: 0 sin compilar, 1 bien, -1 no */
 static struct gshader gsh[16]; static int ngsh;
 static uint32_t R32(const uint8_t *b, uint32_t o) { uint32_t v; memcpy(&v, b + o, 4); return v; }
 struct gshader *vr_gfx_shader(const void *dxbc, uint32_t n) {
@@ -362,7 +372,7 @@ struct gshader *vr_gfx_shader(const void *dxbc, uint32_t n) {
 }
 /* Casillas, agua y objetos: version corta (sombras.h). Las casillas gastaban 30 de los 48 ms de la GPU */
 static void gsh_locs(struct gshader *g) {
-    g->m = glGetUniformLocation(g->id, "m"); g->fy = glGetUniformLocation(g->id, "fy"); g->fz = glGetUniformLocation(g->id, "fz"); g->s = glGetUniformLocation(g->id, "gm_BaseTexture"); g->sc = glGetUniformLocation(g->id, "fae_s"); g->sv = glGetUniformLocation(g->id, "fae_v");
+    g->m = glGetUniformLocation(g->id, "m"); g->fy = glGetUniformLocation(g->id, "fy"); g->fz = glGetUniformLocation(g->id, "fz"); g->zk = glGetUniformLocation(g->id, "zk"); g->s = glGetUniformLocation(g->id, "gm_BaseTexture"); g->sc = glGetUniformLocation(g->id, "fae_s"); g->sv = glGetUniformLocation(g->id, "fae_v");
     for (int i = 0; i < g->nu; i++) g->u[i].loc = glGetUniformLocation(g->id, g->u[i].name);
 }
 static int gsh_corto(struct gshader *g) {
@@ -393,8 +403,8 @@ static void gsh_compile(struct gshader *g) {
         *o++ = *p++;
     }
     *o = 0; char vs[900];
-    snprintf(vs, sizeof vs, "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy; uniform float fz; uniform vec2 fae_v;\nvarying vec2 v_vTexcoord;\n%s%svarying vec2 fae_o;\nvarying vec2 fae_uv;\n"
-             "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; q.z = fz * q.w; gl_Position = q; v_vTexcoord = t; fae_o = o; fae_uv = t * fae_v + o;%s%s }\n",
+    snprintf(vs, sizeof vs, "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy; uniform float fz; uniform float zk; uniform vec2 fae_v;\nvarying vec2 v_vTexcoord;\n%s%svarying vec2 fae_o;\nvarying vec2 fae_uv;\n"
+             "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; q.z = (fz - zk * p.z) * q.w; gl_Position = q; v_vTexcoord = t; fae_o = o; fae_uv = t * fae_v + o;%s%s }\n",
              g->use_c ? "varying vec4 v_vColour;\n" : "", po ? "varying vec2 v_vPosition;\n" : "", g->use_c ? " v_vColour = c;" : "", po ? " v_vPosition = p.xy;" : "");
     GLint x = 0, y = 0, ok = 0; GLuint v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs); glGetShaderiv(v, GL_COMPILE_STATUS, &x); glGetShaderiv(f, GL_COMPILE_STATUS, &y);
     if (x && y) {
@@ -460,7 +470,8 @@ static void draw_page(const gdraw *d, const struct gshader *g, const lt_page *p)
     while (done < tri) {
         uint32_t m = tri - done < chunk ? tri - done : chunk, k = 0;
         for (uint32_t i = done; i < done + m; i++) for (uint32_t j = 0; j < 3; j++, k++) {
-            const uint8_t *s = v + (topo == 4 ? i * 3 + j : i + j) * st; memcpy(in[k].p, s + d->o_pos, 12); if (d->o_col >= 0) memcpy(&in[k].c, s + d->o_col, 4); else in[k].c = ~0u; memcpy(in[k].t, s + d->o_tex, 8); }
+            const uint8_t *s = v + (topo == 4 ? i * 3 + j : i + j) * st; memcpy(in[k].p, s + d->o_pos, 12); if (d->o_col >= 0) memcpy(&in[k].c, s + d->o_col, 4); else in[k].c = ~0u; memcpy(in[k].t, s + d->o_tex, 8);
+            if (gr_modo == 1) in[k].p[2] = (float)(i / 2 < 60 ? i / 2 : 60); }  /* un dibujo lleva pared y tapa encimadas: con la misma profundidad la GPU dejaba a veces la pared encima (media casilla negra) */
         int n = rc_cut(in, (int)k, p->w, p->h, p->cols, p->rows, pad, ATLAS, slot_of, (void *)(uintptr_t)p, out, NOUT);
         if (n < 0) { if (chunk == 1) { done++; continue; } chunk = chunk > 8 ? chunk / 8 : 1; continue; }  /* se parte demasiado: de menos en menos */
         done += m; if (!n) continue;
@@ -516,14 +527,14 @@ void vr_gfx_draw(const gdraw *d) {
     if (d->atest && d->aref < 0.002f && blend[0] && blend[1] == 5 && (blend[2] == 6 || blend[2] == 2) && (blend[5] == 6 || blend[5] == 2)) vis.atest = 0;  /* con alfa 0 la mezcla ya no cambia nada */
     if (!target(cur_rt)) { n_skip++; return; }
     int q[4]; rect(cur_rt, vp, q); glViewport(q[0], q[1], q[2], q[3]);
-    if (scissor_on) { rect(cur_rt, sc, q); glEnable(GL_SCISSOR_TEST); glScissor(q[0], q[1], q[2], q[3]); } else glDisable(GL_SCISSOR_TEST);
+    if (scissor_on) { rect(cur_rt, sc, q); recorte(q, cur_rt->backbuf ? 960 : (int)cur_rt->w, cur_rt->backbuf ? SCREEN_H : (int)cur_rt->h); } else recorte(NULL, 0, 0);
     if (blend[0] && gr_modo != 1) {
         glEnable(GL_BLEND); glBlendFuncSeparate(factor(blend[1]), factor(blend[2]), factor(blend[4]), factor(blend[5]));
         glBlendEquationSeparate(eq(blend[3]), eq(blend[6]));
     } else glDisable(GL_BLEND);
     glColorMask(blend[7] & 1, (blend[7] >> 1) & 1, (blend[7] >> 2) & 1, (blend[7] >> 3) & 1);
 #ifdef GPU_BANCO
-    if (gb_modo == 5) { glEnable(GL_SCISSOR_TEST); glScissor(0, 0, 1, 1); } else if (gb_modo == 6) glDisable(GL_BLEND);
+    if (gb_modo == 5) { rec_si = -1; glEnable(GL_SCISSOR_TEST); glScissor(0, 0, 1, 1); } else if (gb_modo == 6) glDisable(GL_BLEND);
 #endif
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, pg ? atlas_id : t ? t->id : white);
     int *lin = pg ? &atlas_linear : t ? &t->linear : NULL;
@@ -534,7 +545,7 @@ void vr_gfx_draw(const gdraw *d) {
     if (g && (g->state < 0 || d->o_tex < 0)) g = NULL;
     const float fy = cur_rt->backbuf ? 1.0f : -1.0f;
     if (g) {
-        glUseProgram(g->id); glUniformMatrix4fv(g->m, 1, GL_FALSE, d->mvp); glUniform1f(g->fy, fy); glUniform1f(g->fz, gr_z); glUniform1i(g->s, 0);
+        glUseProgram(g->id); glUniformMatrix4fv(g->m, 1, GL_FALSE, d->mvp); glUniform1f(g->fy, fy); glUniform1f(g->fz, gr_z); if (g->zk != -1) glUniform1f(g->zk, gr_modo == 1 ? 1.0f / 65536 : 0.0f); glUniform1i(g->s, 0);
         { const float ax = pg ? (float)pg->w / ATLAS : 1, ay = pg ? (float)pg->h / ATLAS : 1; if (g->sc != -1) glUniform2f(g->sc, ax, ay); if (g->sv != -1) glUniform2f(g->sv, ax, ay); }
         for (int i = 0; i < g->nu; i++) {
             const guni *u = &g->u[i]; float x[4]; if (u->loc == -1 || !d->ucb || u->cols < 1 || u->cols > 4 || (uint32_t)(u->off + 4 * u->cols) > d->ucb_size) continue;
@@ -556,7 +567,7 @@ static void ui_quad(GLuint id, int px0, int py0, int w, int h, int flip) {
     static const float ID[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const float x0 = -1 + 2 * px0 / 960.f, x1 = x0 + 2 * w / 960.f, y0 = 1 - 2 * py0 / 544.f, y1 = y0 - 2 * h / 544.f, a = flip ? 1 : 0, z = flip ? 0 : 1;
     const float v[4][9] = {{x0, y0, 0, 1, 1, 1, 1, 0, a}, {x1, y0, 0, 1, 1, 1, 1, 1, a}, {x0, y1, 0, 1, 1, 1, 1, 0, z}, {x1, y1, 0, 1, 1, 1, 1, 1, z}};
-    glViewport(0, 0, 960, SCREEN_H); glDisable(GL_SCISSOR_TEST); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glBlendEquation(GL_FUNC_ADD); glColorMask(1, 1, 1, 1);
+    glViewport(0, 0, 960, SCREEN_H); recorte(NULL, 0, 0); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glBlendEquation(GL_FUNC_ADD); glColorMask(1, 1, 1, 1);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, id); glUseProgram(P_plain.id);
     glUniformMatrix4fv(P_plain.m, 1, GL_FALSE, ID); glUniform4f(P_plain.wz, 0, 0, 0, 0); glUniform2f(P_plain.fg, 0, 0); glUniform1f(P_plain.fy, 1); glUniform1i(P_plain.s, 0); glUniform4f(P_plain.fc, 0, 0, 0, 0);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 36, v[0]); glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 36, v[0] + 3);
@@ -628,4 +639,4 @@ void vr_gfx_present(void) {
     }
 }
 /* texto a pantalla completa antes de que arranque el juego (preparar las texturas) */
-void vr_gfx_message(void) { if (!ready) return; glBindFramebuffer(GL_FRAMEBUFFER, 0); glDisable(GL_SCISSOR_TEST); glViewport(0, 0, 960, SCREEN_H); glClearColor(0.07f, 0.05f, 0.12f, 1); glClear(GL_COLOR_BUFFER_BIT); ui_draw(); vglSwapBuffers(GL_FALSE); }
+void vr_gfx_message(void) { if (!ready) return; glBindFramebuffer(GL_FRAMEBUFFER, 0); recorte(NULL, 0, 0); glViewport(0, 0, 960, SCREEN_H); glClearColor(0.07f, 0.05f, 0.12f, 1); glClear(GL_COLOR_BUFFER_BIT); ui_draw(); vglSwapBuffers(GL_FALSE); }

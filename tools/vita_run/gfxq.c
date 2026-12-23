@@ -96,6 +96,26 @@ static uint32_t grupo(void) {  /* desde tail; devuelve hasta donde ha dibujado, 
     }
     vr_gfx_grupo(0, 0); return fin;
 }
+/* Fotogramas en que el mundo se repite: su superficie ya tiene esa misma imagen del fotograma anterior, asi que ni se borra ni se
+   pinta. Hay que saberlo antes de borrarla: se mira la cola hasta la orden que lo dice. Si el juego nos espera (prisa) o la cola se
+   llena se sigue como siempre, porque las ordenes repetidas estan en la cola de todas formas. */
+gtex *vr_gfx_destino(void); static gtex *rt_mundo; static int omite; uint32_t vr_omitidos; volatile int vr_omite = 1;
+static int mundo_repetido(uint32_t pos) {
+    for (;;) {
+        if (pos == head) { if (prisa || QSZ - (head - tail) < QSZ / 3) return 0; const uint32_t t = sceKernelGetProcessTimeLow(); idle = 1; BAR(); if (pos == head && !prisa) { SceUInt to = 1000; sceKernelWaitSema(s_work, 1, &to); } idle = 0; vr_q_us[0] += sceKernelGetProcessTimeLow() - t; continue; }
+        BAR(); const qh *h = (const qh *)(q + pos % QSZ);
+        if (h->op == Q_PRESENT) return 0;
+        if ((h->op == Q_REPITE || h->op == Q_GRABA) && *(const uint32_t *)(h + 1) == 1u) return h->op == Q_REPITE;
+        pos += h->size;
+    }
+}
+static int sobra(const qh *h) {  /* esta orden no hace falta: es del mundo y el mundo no cambia */
+    if (h->op == Q_GRABA && *(const uint32_t *)(h + 1) == 1u) rt_mundo = vr_gfx_destino();
+    else if (h->op == Q_PRESENT) omite = 0;
+    else if (h->op == Q_CLEAR && vr_omite && !omite && rt_mundo && *(gtex *const *)(h + 1) == rt_mundo) { omite = mundo_repetido(tail + h->size); vr_omitidos += (uint32_t)omite; }
+    else if (h->op == Q_FREE && *(gtex *const *)(h + 1) == rt_mundo) rt_mundo = NULL;
+    return omite && ((h->op == Q_DRAW && vr_gfx_destino() == rt_mundo) || (h->op == Q_CLEAR && *(gtex *const *)(h + 1) == rt_mundo));
+}
 static int worker(SceSize a, void *p) {
     (void)a; (void)p;
     for (;;) {
@@ -105,6 +125,7 @@ static int worker(SceSize a, void *p) {
             idle = 0; continue;
         }
         BAR(); qh *h = (qh *)(q + tail % QSZ);
+        if (sobra(h)) { BAR(); tail += h->size; continue; }
         if (h->op == Q_DRAW && vr_grupo && vr_gfx_casilla((gdraw *)(h + 1))) {
             const uint32_t t = sceKernelGetProcessTimeLow(), w = vr_gr[3], f = grupo(); if (f != tail) { vr_ops[Q_DRAW][1] += sceKernelGetProcessTimeLow() - t - (vr_gr[3] - w); vr_ops[Q_DRAW][0]++; BAR(); tail = f; continue; } }
         if (h->op != Q_WRAP) { uint32_t t = sceKernelGetProcessTimeLow(), o = h->op; run(o, (uint8_t *)(h + 1)); t = sceKernelGetProcessTimeLow() - t;

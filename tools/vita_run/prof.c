@@ -9,6 +9,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
 #include <malloc.h>
+#include <stdio.h>
 #include "vr.h"
 #include "fae_addr.h"
 
@@ -26,7 +27,7 @@ static volatile uint32_t count[5], total, hold, kind[3];  /* kind: logica, dibuj
 
 /* PC_MUESTRAS: parar un instante el hilo del juego y leer por donde va (llamadas que Sony hizo para maquinas virtuales).
    Cada 10 s deja las muestras en pc.bin; tools/vita_run/pc.py las junta por funcion con el .elf. */
-#define PC_MUESTRAS
+/* #define PC_MUESTRAS */
 #ifdef PC_MUESTRAS
 #include <psp2/io/fcntl.h>
 int sceKernelSuspendThreadForVM(SceUID t); int sceKernelResumeThreadForVM(SceUID t); int sceKernelGetThreadContextForVM(SceUID t, void *cpu, void *vfp);
@@ -58,12 +59,31 @@ static void pc_guarda(uint32_t f) {
 #define pc_guarda(f) ((void)0)
 #endif
 
+/* PRUEBA_VIVO: con el juego abierto, ux0:data/faetactics/prueba.txt cambia los trucos: "calma grupo omite dibujo" (255 1 1 3) */
+#define PRUEBA_VIVO
+#ifdef PRUEBA_VIVO
+#include <psp2/io/fcntl.h>
+static void prueba_vivo(void) {
+    extern volatile int at_calma, vr_grupo, vr_omite; extern volatile uint32_t at_dibujo; char b[64] = ""; int c, g, o, d;
+    const SceUID f = sceIoOpen("ux0:data/faetactics/prueba.txt", SCE_O_RDONLY, 0); if (f < 0) return;
+    sceIoRead(f, b, sizeof b - 1); sceIoClose(f);
+    if (sscanf(b, "%d %d %d %d", &c, &g, &o, &d) == 4 && d > 0) { at_calma = c; vr_grupo = g; vr_omite = o; at_dibujo = (uint32_t)d; }
+}
+#else
+#define prueba_vivo() ((void)0)
+#endif
 static int ok_ptr(uint32_t p) { return p >= 0x81000000u && p < 0xA0000000u; }
 static int sampler(SceSize a, void *b) {
     (void)a; (void)b;
     for (;;) {
-        sceKernelDelayThread(1000);
-        { static int n; extern volatile int vr_log_lazy; extern void vr_log_flush(void); if (++n >= 1000 && vr_log_lazy) { n = 0; vr_log_flush(); } }
+#ifdef PC_MUESTRAS
+        const int us = 1000;
+#else
+        const int us = 4000;  /* mirar menos: el medidor tambien quita tiempo */
+#endif
+        sceKernelDelayThread((SceUInt)us);
+        { static int n; extern volatile int vr_log_lazy; extern void vr_log_flush(void); if (++n >= 1000000 / us && vr_log_lazy) { n = 0; vr_log_flush(); } }
+        { static int n; if (++n >= 2000000 / us) { n = 0; prueba_vivo(); } }
         if (hold) continue;
         int w = vr_where; total++; count[w]++;
         pc_mira((uint32_t)w);
@@ -141,7 +161,7 @@ void vr_prof_dump(uint32_t frames) {
     }
     { extern uint32_t vr_tile_n, vr_tile_us, vr_tile_miss, vr_audio_us, vr_audio_n, mz_starved; vr_log("  losetas leidas %u (%u us cada una), sin hueco %u; audio %u us por bloque de 11,6 ms, sin datos %u\n", (unsigned)vr_tile_n, (unsigned)(vr_tile_n ? vr_tile_us / vr_tile_n : 0), (unsigned)vr_tile_miss,
         (unsigned)(vr_audio_n ? vr_audio_us / vr_audio_n : 0), (unsigned)mz_starved); vr_tile_n = vr_tile_us = vr_tile_miss = vr_audio_us = vr_audio_n = mz_starved = 0; }
-    { extern uint32_t vr_gr[4]; vr_log("  grupos %.2f por fotograma: %.1f casillas delante, %.1f detras, %.2f ms esperando al juego\n", (double)vr_gr[0] / f, (double)vr_gr[1] / f, (double)vr_gr[2] / f, vr_gr[3] / 1000.0 / f); memset(vr_gr, 0, sizeof vr_gr); }
+    { extern uint32_t vr_gr[4]; extern uint32_t vr_omitidos; vr_log("  mundo sin pintar %.2f", (double)vr_omitidos / f); vr_omitidos = 0; { extern uint32_t vr_recortes; vr_log("  recortes %.1f", (double)vr_recortes / f); vr_recortes = 0; } vr_log("  grupos %.2f por fotograma: %.1f casillas delante, %.1f detras, %.2f ms esperando al juego\n", (double)vr_gr[0] / f, (double)vr_gr[1] / f, (double)vr_gr[2] / f, vr_gr[3] / 1000.0 / f); memset(vr_gr, 0, sizeof vr_gr); }
     clocks(); sube(); marcha(f, ms);
     { extern uint32_t vr_ops[16][2]; static const char *const O[] = {"", "soltar", "subir", "destino", "textura", "vista", "recorte", "raster", "mezcla", "muestreo", "topo", "borrar", "dibujar", "presentar", "cambios de destino", "dibujos lentos"};
       vr_log("  ordenes:"); for (int i = 1; i < 16; i++) { if (vr_ops[i][0]) vr_log(" %s %.1f (%.2f ms)", O[i], (double)vr_ops[i][0] / f, vr_ops[i][1] / 1000.0 / f); vr_ops[i][0] = vr_ops[i][1] = 0; } vr_log("\n"); }

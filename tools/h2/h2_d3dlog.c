@@ -64,9 +64,10 @@ static HRESULT STDMETHODCALLTYPE d_sa(ID3D11Device *t, const D3D11_SAMPLER_DESC 
 static void STDMETHODCALLTYPE c_vss(ID3D11DeviceContext *t, ID3D11VertexShader *s, ID3D11ClassInstance *const *c, UINT n) { if (on()) fprintf(lg, " vs %p\n", s); cv0->VSSetShader(t, s, c, n); }
 static void STDMETHODCALLTYPE c_pss(ID3D11DeviceContext *t, ID3D11PixelShader *s, ID3D11ClassInstance *const *c, UINT n) { if (on()) fprintf(lg, " ps %p\n", s); cv0->PSSetShader(t, s, c, n); }
 static void STDMETHODCALLTYPE c_il(ID3D11DeviceContext *t, ID3D11InputLayout *l) { if (on()) fprintf(lg, " layout %p\n", l); cv0->IASetInputLayout(t, l); }
+static struct { ID3D11Resource *b; const uint8_t *p; } mp[16]; static ID3D11Buffer *vb0; static UINT vb0_st, vb0_of;  /* ultimos vertices escritos, para ver el sitio de cada cuadro */
 static void STDMETHODCALLTYPE c_vb(ID3D11DeviceContext *t, UINT s, UINT n, ID3D11Buffer *const *b, const UINT *st, const UINT *of) {
     if (on()) for (UINT i = 0; i < n; i++) fprintf(lg, " vb%u %p paso%u desde%u\n", s + i, b[i], st[i], of[i]);
-    cv0->IASetVertexBuffers(t, s, n, b, st, of); }
+    if (!s && n) { vb0 = b[0]; vb0_st = st[0]; vb0_of = of[0]; } cv0->IASetVertexBuffers(t, s, n, b, st, of); }
 static void STDMETHODCALLTYPE c_top(ID3D11DeviceContext *t, D3D11_PRIMITIVE_TOPOLOGY p) { if (on()) fprintf(lg, " topologia %u\n", p); cv0->IASetPrimitiveTopology(t, p); }
 static void STDMETHODCALLTYPE c_srv(ID3D11DeviceContext *t, UINT s, UINT n, ID3D11ShaderResourceView *const *v) {
     if (on()) for (UINT i = 0; i < n; i++) fprintf(lg, " srv%u %p\n", s + i, v[i]);
@@ -92,8 +93,13 @@ static void STDMETHODCALLTYPE c_upd(ID3D11DeviceContext *t, ID3D11Resource *r, U
 static HRESULT STDMETHODCALLTYPE c_map(ID3D11DeviceContext *t, ID3D11Resource *r, UINT s, D3D11_MAP m, UINT f, D3D11_MAPPED_SUBRESOURCE *o) {
     D3D11_RESOURCE_DIMENSION k; ID3D11Resource_GetType(r, &k);
     if (on() || k != D3D11_RESOURCE_DIMENSION_BUFFER) fprintf(lg, " map %p tipo%u %s\n", r, m, k == D3D11_RESOURCE_DIMENSION_BUFFER ? "bufer" : "TEXTURA");
-    return cv0->Map(t, r, s, m, f, o); }
-static void STDMETHODCALLTYPE c_draw(ID3D11DeviceContext *t, UINT n, UINT s) { if (on()) fprintf(lg, "DRAW %u desde %u\n", n, s); cv0->Draw(t, n, s); }
+    const HRESULT h = cv0->Map(t, r, s, m, f, o); if (h == S_OK && o && k == D3D11_RESOURCE_DIMENSION_BUFFER) { int i = 0; while (i < 15 && mp[i].b && mp[i].b != r) i++; mp[i].b = r; mp[i].p = o->pData; } return h; }
+static void STDMETHODCALLTYPE c_draw(ID3D11DeviceContext *t, UINT n, UINT s) { if (on()) { fprintf(lg, "DRAW %u desde %u", n, s);
+        for (int i = 0; i < 16; i++) if (vb0 && mp[i].b == (ID3D11Resource *)vb0 && vb0_st >= 24) for (UINT q = 0; q + 6 <= n && q < 1200; q += 6) {
+            float a[4] = {1e9f, 1e9f, -1e9f, -1e9f}, u[4] = {1e9f, 1e9f, -1e9f, -1e9f}; for (UINT v = 0; v < 6; v++) { const float *x = (const float *)(mp[i].p + vb0_of + (s + q + v) * vb0_st), *w = x + 4;
+                for (int c = 0; c < 2; c++) { if (x[c] < a[c]) a[c] = x[c]; if (x[c] > a[c + 2]) a[c + 2] = x[c]; if (w[c] < u[c]) u[c] = w[c]; if (w[c] > u[c + 2]) u[c + 2] = w[c]; } }
+            fprintf(lg, " [%g,%g-%g,%g t%.0f,%.0f-%.0f,%.0f]", a[0], a[1], a[2], a[3], u[0] * 4096, u[1] * 4096, u[2] * 4096, u[3] * 4096); }
+        fputc('\n', lg); } cv0->Draw(t, n, s); }
 static void STDMETHODCALLTYPE c_di(ID3D11DeviceContext *t, UINT n, UINT s, INT b) { fprintf(lg, "DRAWINDEXED %u\n", n); cv0->DrawIndexed(t, n, s, b); }
 static void STDMETHODCALLTYPE c_om(ID3D11DeviceContext *t, UINT n, ID3D11RenderTargetView *const *v, ID3D11DepthStencilView *d) {
     if (on()) fprintf(lg, " destino %p prof %p (%u)\n", n && v ? v[0] : 0, d, n); cv0->OMSetRenderTargets(t, n, v, d); }

@@ -26,5 +26,5 @@ static const struct { const char *nombre, *fs; } SOMBRAS[] = {
  SO_FIN " gl_FragColor = vec4(c, tx.a);\n}\n"},
 };
 /* el color no se usa, pero tiene que estar: con un hueco en los datos de los vertices vitaGL los desordena */
-#define SO_VS "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy; uniform float fz; uniform vec2 fae_v; uniform vec2 set_pos;\nvarying vec4 v_vColour;\nvarying vec2 fae_uv;\nvarying vec2 fae_d;\n" \
-              "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; q.z = fz * q.w; gl_Position = q; fae_uv = t * fae_v + o; fae_d = p.xy - set_pos; v_vColour = c; }\n"
+#define SO_VS "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy; uniform float fz; uniform float zk; uniform vec2 fae_v; uniform vec2 set_pos;\nvarying vec4 v_vColour;\nvarying vec2 fae_uv;\nvarying vec2 fae_d;\n" \
+              "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; q.z = (fz - zk * p.z) * q.w; gl_Position = q; fae_uv = t * fae_v + o; fae_d = p.xy - set_pos; v_vColour = c; }\n"
