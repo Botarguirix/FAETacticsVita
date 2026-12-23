@@ -27,7 +27,7 @@ if [ "${ALIGERA:-1}" = 1 ]; then
   "$2" tools/h2/compila.py "$(cygpath -m "$(command -v gcc)")" "$NP" $W/alig $W/alig_o $VP | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || exit 1
   awk -v W="$W" 'NR==FNR{a[$1]=1;next}{b=$0;sub(/.*\//,"",b);sub(/\.o$/,"",b);print (b in a)?W"/alig_o/"b".o":$0}' $W/alig.txt $W/objs.txt > $W/objs2.txt && mv $W/objs2.txt $W/objs.txt
 fi
-[ "${ALIGERA:-1}" = 1 ] && export ALIG=$W/alig; bash tools/engine_over.sh "gcc $H -w" $W/c $W/objs.txt $W/over 2b02030 2b25fb0 2ab7420 29b67f0 29b3990 2b23800 2978f80 2979f90 2be2bdb 4032e0 29afee0 29732f0 2979200 2993e00 401070 401570 403700 4091c0 409070 2998c70 2997110 2996150 29c1ac0 29980f0 4011d0 29968d0 297a090 297b7d0 29d20b0 29d2240 29d24a0 29d23d0 2c0fade 2bfa5ea 2bef024 2c0366f 2c10040 2ab0490 42b480 4093e0 4033a0 409300 409370 42b3e0 403410 29b57a0 2998db0 29c1a40 29c1cc0 253d440 2507c30 27b9650 265ad40 2695610 2652940 2ab5e60 2a86e80 2ab6eb0 2bdf6e0 2be0030 287d8a0 || exit 1
+[ "${ALIGERA:-1}" = 1 ] && export ALIG=$W/alig; bash tools/engine_over.sh "gcc $H -w" $W/c $W/objs.txt $W/over 2b02030 2b25fb0 2ab7420 29b67f0 29b3990 2b23800 2978f80 2979f90 2be2bdb 4032e0 29afee0 29732f0 2979200 2993e00 401070 401570 403700 4091c0 409070 2998c70 2997110 2996150 29c1ac0 29980f0 4011d0 29968d0 297a090 297b7d0 29d20b0 29d2240 29d24a0 29d23d0 2c0fade 2bfa5ea 2bef024 2c0366f 2c10040 2ab0490 42b480 4093e0 4033a0 409300 409370 42b3e0 403410 29b57a0 2998db0 29c1a40 29c1cc0 253d440 2507c30 27b9650 265ad40 2695610 2652940 2ab5e60 2a86e80 2ab6eb0 2bdf6e0 2be0030 287d8a0 2775ed0 || exit 1
 gcc $H -c tools/comun/sin_steam.c -o $W/sin_steam.o || exit 1
 gcc $H -c tools/comun/botones.c -o $W/botones.o || exit 1
 gcc $H $VARP -c tools/comun/variables.c -o $W/variables.o || exit 1
