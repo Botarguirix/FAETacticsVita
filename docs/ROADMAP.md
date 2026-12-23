@@ -151,3 +151,12 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   - Reparto moviendo el cursor `[CPU-bound]`, ms por fotograma: mundo 9 (de ellos `draw_all_terrain` 7), `terrain Step_0` 6, paneles 5-6, `unit Step_0` 4,5, `terrain Step_1` 4,5, `general_control Step_0` 3. Ninguno manda: hay que abaratar todos.
   - La v41 final (la de fabrica, 0xff) se instalo y arranca hasta el titulo; las cifras de arriba son de la compilacion de prueba, cambiando la calma con `prueba.txt`.
 - ⬜ **Lo siguiente**: la calma no da mas de si con botones; bajar lo que cuesta un paso entero (~20 ms de logica y ~14 de dibujo). Antes, una medida menos ruidosa: mismos fotogramas y mas tramos. Con el cursor quieto faltan ~2,5 ms para 60.
+- 🖥️ **v42, medida de `draw_all_terrain` en el PC** (contador temporal, ya quitado), por fotograma: 1595 us para 86 casillas; `shader_set` 173 veces (165 us), `shader_reset` 173 (624 us, casi todo enviar la casilla), `shader_set_uniform` 1560 (316 us). En la Vita el guion entero son 6,6 ms.
+  - El efecto de casilla **no se puede quitar**: sin el se ven las paredes de las columnas enteras (orillas, sombras y fosos salen de el).
+  - ⬜ Lo que queda para ganar: pintar la casilla en nativo (efecto, ajustes y envio) sin pasar por el motor. Estimado ~4 ms de los ~40 con el cursor en movimiento.
+- ✅ **v42, probada en la .79 y descartada**: mundo y paneles por turnos con el cursor en marcha (mundo tambien con la camara moviendose), con una opcion FLUIDEZ en MODS.
+  - En «60», moviendo el cursor cada 0,33 s: con ello 26,5 y 27,6 fps; sin ello 26,7 y 25,4. Sin diferencia.
+  - Motivo, con un contador nuevo en el registro («dibujo repetido»): el modo calma ya reutiliza el dibujo ~1 vez por fotograma (1,05), y por turnos queda en 1,0.
+  - No se deja en el codigo (copia local en `work/v42_fluidez_descartado.patch`).
+  - Tambien descartado, en el PC: saltar pasos de las unidades. Las cinco desaparecen de la lista de dibujo (93 de 93 fotogramas).
+- ⬜ **Meta actual: 30 fps estables moviendo el cursor**, con la logica a 60 pasos (criterio de Valdis). No llega: la logica sola son ~23 ms por fotograma, y harian falta ~12. Queda reescribir en nativo la logica del terreno, las unidades y los paneles.
