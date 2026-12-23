@@ -16,12 +16,47 @@ volatile int vr_where;
 volatile uint32_t vr_slot;       /* metodo de Direct3D en marcha (com.c) */
 const char *vr_slot_name(uint32_t s);
 static uint16_t slot_n[2048];
+void vr_prof_dump(uint32_t frames);
 static const char *const W[] = {"juego", "dibujo", "pantalla", "registro", "Direct3D"};
 #define N 4096u
 #define SEEN 0x80000000u
 static struct { uint32_t name, line, n; } tab[N];
 static struct { uint32_t name, n, seen; } inc[1024];  /* por script, con todo lo que llama */
 static volatile uint32_t count[5], total, hold, kind[3];  /* kind: logica, dibujo, motor */
+
+/* PC_MUESTRAS: parar un instante el hilo del juego y leer por donde va (llamadas que Sony hizo para maquinas virtuales).
+   Cada 10 s deja las muestras en pc.bin; tools/vita_run/pc.py las junta por funcion con el .elf. */
+#define PC_MUESTRAS
+#ifdef PC_MUESTRAS
+#include <psp2/io/fcntl.h>
+int sceKernelSuspendThreadForVM(SceUID t); int sceKernelResumeThreadForVM(SceUID t); int sceKernelGetThreadContextForVM(SceUID t, void *cpu, void *vfp);
+static uint32_t pc_m[12000][8]; static volatile uint32_t pc_n; static volatile SceUID pc_hilo; static uint32_t pc_ctx[128], pc_vfp[256]; static int pc_err, pc_ec, pc_ev = -1;  /* pc_ec: ultimo error; pc_ev: tamano de los registros de coma flotante, o 0 sin ellos */
+/* el primer campo es el tamano de la estructura, sin documentar: se busca una vez */
+static int pc_lee(SceUID h) {
+    static uint32_t tc; if (pc_ev >= 0) { pc_ctx[0] = tc; pc_vfp[0] = (uint32_t)pc_ev; return sceKernelGetThreadContextForVM(h, pc_ctx, pc_ev ? pc_vfp : NULL); }
+    int e = 0;
+    for (uint32_t c = 0x40; c <= 0x100; c += 4) for (uint32_t v = 0; v <= 0x240; v += v ? 4 : 0x40) {
+        pc_ctx[0] = c; pc_vfp[0] = v; e = sceKernelGetThreadContextForVM(h, pc_ctx, v ? pc_vfp : NULL); if (e >= 0) { tc = c; pc_ev = (int)v; return e; }
+    }
+    return e;
+}
+static void pc_mira(uint32_t donde) {
+    const SceUID h = pc_hilo; if (h <= 0 || pc_n >= 12000 || pc_err > 20) return;
+    int e = sceKernelSuspendThreadForVM(h); if (e < 0) { pc_err++; pc_ec = e; return; }
+    e = pc_lee(h); sceKernelResumeThreadForVM(h);
+    if (e < 0) { pc_err++; pc_ec = e; return; }
+    uint32_t *m = pc_m[pc_n]; m[0] = donde; memcpy(m + 1, pc_ctx + 12, 28); pc_n++;  /* sp, lr y pc caen aqui, haya o no campo de tamano */
+}
+static void pc_guarda(uint32_t f) {
+    static int una; if (pc_hilo && una < 2) { una++; vr_log("pc: error %08x (%d veces), tamanos %x y %x\n", (unsigned)pc_ec, pc_err, (unsigned)pc_ctx[0], (unsigned)pc_ev); vr_log("pc: base %08x, registros", (unsigned)(uintptr_t)vr_prof_dump); for (int i = 0; i < 24; i++) vr_log(" %x", (unsigned)pc_ctx[i]); vr_log("\n"); }
+    const SceUID d = sceIoOpen("ux0:data/faetactics/pc.bin", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (d >= 0) { const uint32_t c[3] = {(uint32_t)(uintptr_t)vr_prof_dump, pc_n, f}; sceIoWrite(d, c, 12); sceIoWrite(d, pc_m, pc_n * 32u); sceIoClose(d); }
+    pc_n = 0; pc_hilo = sceKernelGetThreadId();
+}
+#else
+#define pc_mira(d) ((void)0)
+#define pc_guarda(f) ((void)0)
+#endif
 
 static int ok_ptr(uint32_t p) { return p >= 0x81000000u && p < 0xA0000000u; }
 static int sampler(SceSize a, void *b) {
@@ -31,6 +66,7 @@ static int sampler(SceSize a, void *b) {
         { static int n; extern volatile int vr_log_lazy; extern void vr_log_flush(void); if (++n >= 1000 && vr_log_lazy) { n = 0; vr_log_flush(); } }
         if (hold) continue;
         int w = vr_where; total++; count[w]++;
+        pc_mira((uint32_t)w);
         if (w == 4 && vr_slot < 2048) slot_n[vr_slot]++;
         if (w) continue;
         uint32_t p = LD32(D(FAE_GMLSTACK)), nm = 0, ln = 0;
@@ -58,27 +94,26 @@ static void clocks(void) {
     vr_log("relojes: CPU %d, bus %d, GPU %d, xbar %d MHz\n", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
            scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 }
-/* Cuanto cuesta saltar por la memoria: una lectura por pagina en n paginas seguidas del codigo. Con mas de 128
-   paginas de 4 KiB el TLB no da abasto; si el sistema usa paginas mayores, no se nota.
-   (Los contadores del procesador, SCE_SYSMODULE_PERF, no estan en una consola normal: 805a1000.) */
-static void tlb_test(void) {
-    static const int PG[] = {16, 64, 128, 256, 512, 1000}; extern uint64_t f_2996150(uint32_t, uint32_t, uint32_t);
-    uint32_t base = ((uint32_t)(uintptr_t)&f_2996150 - 0x1000000u) & ~4095u, x = 0;
-    vr_log("una lectura por pagina, ns:");
-    for (int st = 0; st < 2; st++) for (int k = 0; k < 6; k++) {
-        int n = PG[k], rep = 200000 / n; uint64_t t0 = 0;
-        for (int r = -2; r < rep; r++) { if (!r) t0 = sceKernelGetProcessTimeWide(); for (int i = 0; i < n; i++) x += *(volatile uint32_t *)(base + (uint32_t)i * (st ? 32u : 4096u + 32u)); }
-        vr_log(" %s%d: %d", k ? "" : st ? "| seguidas " : "", n, (int)((sceKernelGetProcessTimeWide() - t0) * 1000 / (uint64_t)(rep * n)));
+/* Cuanto corre de verdad el hilo del juego (lo demas es esperar o que otro hilo le quite el nucleo). Los contadores del
+   procesador (ScePerf) no estan en una consola de tienda: sceSysmoduleLoadModule da 805a1000. */
+static void marcha(uint32_t f, double ms) {
+    static uint64_t antes; extern void vc_banco(uint32_t); SceKernelThreadInfo ti; memset(&ti, 0, sizeof ti); ti.size = sizeof ti;
+    const int r = sceKernelGetThreadInfo(sceKernelGetThreadId(), &ti); uint64_t run; memcpy(&run, &ti.runClocks, 8);
+    vr_log("hilo del juego: en marcha %.1f de %.1f ms (%x), nucleo %d, desalojado %d veces, soltado %d\n", (double)(run - antes) / 1000.0 / f, ms, (unsigned)r, (int)ti.currentCpuId, (int)ti.intrPreemptCount, (int)ti.threadReleaseCount); antes = run;
+    vc_banco(f); { extern void vr_banco(void); vr_banco(); }
+}
+static void sube(void) {
+    /* subir la CPU puede bajar la GPU (paso en la v7: 222 -> 111): la GPU va la ultima y se mira otra vez cada pocos segundos (vr_prof_dump) */
+    for (int i = 0; i < 3 && (scePowerGetArmClockFrequency() < 444 || scePowerGetBusClockFrequency() < 222 || scePowerGetGpuClockFrequency() < 222 || scePowerGetGpuXbarClockFrequency() < 166); i++) {
+        if (scePowerGetArmClockFrequency() < 444) scePowerSetArmClockFrequency(444);
+        if (scePowerGetBusClockFrequency() < 222) scePowerSetBusClockFrequency(222);
+        if (scePowerGetGpuXbarClockFrequency() < 166) scePowerSetGpuXbarClockFrequency(166);
+        scePowerSetGpuClockFrequency(222);
     }
-    vr_log(" (%u)\n", (unsigned)(x & 1));
 }
 void vr_prof_init(void) {
+    clocks(); sube();
     clocks();
-    if (scePowerGetArmClockFrequency() < 444) scePowerSetArmClockFrequency(444);
-    if (scePowerGetBusClockFrequency() < 222) scePowerSetBusClockFrequency(222);
-    if (scePowerGetGpuClockFrequency() < 222) scePowerSetGpuClockFrequency(222);
-    if (scePowerGetGpuXbarClockFrequency() < 166) scePowerSetGpuXbarClockFrequency(166);
-    clocks(); tlb_test();
     SceUID t = sceKernelCreateThread("medidor", sampler, 0x10000100 - 32, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) sceKernelStartThread(t, 0, NULL); else vr_log("medidor: sin hilo (%08x)\n", (unsigned)t);
 }
@@ -86,7 +121,7 @@ void vr_prof_dump(uint32_t frames) {
     static uint64_t last; static uint32_t f0;
     uint64_t now = sceKernelGetProcessTimeWide();
     if (now - last < 10000000u) return;
-    hold = 1; { extern volatile int vr_log_lazy; if (frames > 100) vr_log_lazy = 1; }
+    hold = 1; pc_guarda(frames - f0); { extern volatile int vr_log_lazy; if (frames > 100) vr_log_lazy = 1; }
     uint32_t t = total ? total : 1, f = frames - f0 ? frames - f0 : 1;
     double ms = (double)(now - last) / 1000.0 / f;
     vr_log("medidor: %u fotogramas, %.1f ms cada uno:", (unsigned)f, ms);
@@ -94,6 +129,8 @@ void vr_prof_dump(uint32_t frames) {
     extern uint32_t vr_pool_used(void); 
     float wk, pr; { extern uint32_t vr_q_us[2]; pr = vr_q_us[1] / 1000.0f / f; wk = (float)ms - (vr_q_us[0] + vr_q_us[1]) / 1000.0f / f; vr_log(" | hilo de dibujo: parado %.1f, trabajando %.1f, presentando %.1f", vr_q_us[0] / 1000.0 / f, ms - (vr_q_us[0] + vr_q_us[1]) / 1000.0 / f, vr_q_us[1] / 1000.0 / f); vr_q_us[0] = vr_q_us[1] = 0; }
     { extern void vr_opt_rates(unsigned *, unsigned *); unsigned a, b; vr_opt_rates(&a, &b); vr_log(" | %u pasos y %u dibujos por segundo", a, b); }
+    { extern uint32_t at_saltados, at_hechos; static uint32_t s0, h0; vr_log(" | terreno %u pensados, %u saltados", (unsigned)(at_hechos - h0), (unsigned)(at_saltados - s0));
+      extern uint32_t ca_crudo; extern volatile uint32_t at_mando, at_palanca; vr_log(" | mando %08x palanca %u (%08x)", (unsigned)at_mando, (unsigned)at_palanca, (unsigned)ca_crudo); extern uint32_t ca_enteros, ca_saltados, ca_motivo[8], ca_ligeros; static uint32_t e0, c0, m0[8], l0; vr_log(" | calma: %u enteros (%u ligeros) y %u saltados (nueva %u, aprendiendo %u, novedad %u, botones %u, turno %u; con efectos %u, contador %u, limite %u)", (unsigned)(ca_enteros - e0), (unsigned)(ca_ligeros - l0), (unsigned)(ca_saltados - c0), (unsigned)(ca_motivo[0] - m0[0]), (unsigned)(ca_motivo[1] - m0[1]), (unsigned)(ca_motivo[2] - m0[2]), (unsigned)(ca_motivo[3] - m0[3]), (unsigned)(ca_motivo[4] - m0[4]), (unsigned)(ca_motivo[5] - m0[5]), (unsigned)(ca_motivo[6] - m0[6]), (unsigned)(ca_motivo[7] - m0[7])); l0 = ca_ligeros; e0 = ca_enteros; c0 = ca_saltados; memcpy(m0, ca_motivo, sizeof m0); s0 = at_saltados; h0 = at_hechos; }
     vr_log("; juego = logica %.1f + dibujo %.1f + motor %.1f", ms * kind[0] / t, ms * kind[1] / t, ms * kind[2] / t); kind[0] = kind[1] = kind[2] = 0;
     vr_log("; heap %u KiB\n", (unsigned)(vr_pool_used() >> 10));
     {   /* que frena: el mayor de los tiempos medidos (la espera de presentar incluye la GPU y el refresco) */
@@ -104,7 +141,8 @@ void vr_prof_dump(uint32_t frames) {
     }
     { extern uint32_t vr_tile_n, vr_tile_us, vr_tile_miss, vr_audio_us, vr_audio_n, mz_starved; vr_log("  losetas leidas %u (%u us cada una), sin hueco %u; audio %u us por bloque de 11,6 ms, sin datos %u\n", (unsigned)vr_tile_n, (unsigned)(vr_tile_n ? vr_tile_us / vr_tile_n : 0), (unsigned)vr_tile_miss,
         (unsigned)(vr_audio_n ? vr_audio_us / vr_audio_n : 0), (unsigned)mz_starved); vr_tile_n = vr_tile_us = vr_tile_miss = vr_audio_us = vr_audio_n = mz_starved = 0; }
-    clocks();
+    { extern uint32_t vr_gr[4]; vr_log("  grupos %.2f por fotograma: %.1f casillas delante, %.1f detras, %.2f ms esperando al juego\n", (double)vr_gr[0] / f, (double)vr_gr[1] / f, (double)vr_gr[2] / f, vr_gr[3] / 1000.0 / f); memset(vr_gr, 0, sizeof vr_gr); }
+    clocks(); sube(); marcha(f, ms);
     { extern uint32_t vr_ops[16][2]; static const char *const O[] = {"", "soltar", "subir", "destino", "textura", "vista", "recorte", "raster", "mezcla", "muestreo", "topo", "borrar", "dibujar", "presentar", "cambios de destino", "dibujos lentos"};
       vr_log("  ordenes:"); for (int i = 1; i < 16; i++) { if (vr_ops[i][0]) vr_log(" %s %.1f (%.2f ms)", O[i], (double)vr_ops[i][0] / f, vr_ops[i][1] / 1000.0 / f); vr_ops[i][0] = vr_ops[i][1] = 0; } vr_log("\n"); }
     for (int j = 0; j < 5; j++) {

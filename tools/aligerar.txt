@@ -1,0 +1,17 @@
+# Guiones de GML que pasan por tools/aligera.py y se compilan con -O2: lo que corre en cada paso de un combate, dialogo o
+# menu (registro "con todo" de la Vita). Con * al final, todos los que empiezan asi.
+gml_Object_terrain_*
+gml_Object_unit_*
+gml_Object_general_control_*
+gml_Object_combat_*
+gml_Object_dialogue_*
+gml_Script_draw_*
+gml_Script_terrain_*
+gml_Script_terget
+gml_Script_dia_script
+gml_Script_dia_setup_script
+gml_Script_dia_doro_script
+gml_Script_zone_slam_script
+gml_Script_atk_link_script
+gml_Script_ui_buttons_script
+gml_Script_general_settings_script

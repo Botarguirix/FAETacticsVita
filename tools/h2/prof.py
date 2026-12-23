@@ -56,6 +56,7 @@ tipo = lambda e: "dibujo" if "_Draw_" in e else "(motor, sin evento)" if not e e
 act2 = [(fn(s[0]), e) for s, e in zip(S, EV) if fn(s[0]) != "(Windows)" and not fn(s[0]).startswith(("h2_", "imp_"))]
 print("--- por tipo de evento:", {k: f"{100 * v / len(act2):.0f} %" for k, v in collections.Counter(tipo(e[1]) for _, e in act2).most_common()})
 cl = lambda f: "GML traducido" if f in gml and not gml[f].startswith("[") or f.startswith(("c_", "gml_")) else "nativas (rt_)" if f.startswith("rtn_") or f in NAT else "motor traducido"
+if not os.path.exists("tools/rt_engine.c"): sys.exit()
 NAT = set(re.findall(r"FN\((\w+)\)", open("tools/rt_engine.c").read())); NAT = {"f_" + x for x in NAT}
 print("--- por clase de codigo:", {k: f"{100 * v / len(act2):.0f} %" for k, v in collections.Counter(cl(f) for f, _ in act2).most_common()})
 print("--- eventos de objeto mas caros (con todo lo que llaman):")

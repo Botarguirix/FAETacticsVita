@@ -36,7 +36,7 @@ void gx_present(void);
 #undef vr_gfx_draw
 #undef vr_gfx_present
 
-enum { Q_WRAP, Q_FREE, Q_UPLOAD, Q_TARGET, Q_TEX, Q_VIEW, Q_SCISSOR, Q_RASTER, Q_BLEND, Q_SAMPLER, Q_TOPO, Q_CLEAR, Q_DRAW, Q_PRESENT };
+enum { Q_WRAP, Q_FREE, Q_UPLOAD, Q_TARGET, Q_TEX, Q_VIEW, Q_SCISSOR, Q_RASTER, Q_BLEND, Q_SAMPLER, Q_TOPO, Q_CLEAR, Q_DRAW, Q_PRESENT, Q_GRABA, Q_REPITE, Q_REPITE_FIN };
 typedef struct { uint32_t op, size; } qh;                          /* size: bytes de la orden, cabecera incluida */
 typedef struct { gtex *t; uint32_t x, y, w, h, pitch; const void *src; } qup;
 #define QSZ (4u << 20)
@@ -46,6 +46,7 @@ static volatile int idle; static SceUID s_work, s_frame; SceUID vr_gfx_tid = -1;
 
 uint32_t vr_ops[16][2];
 uint32_t vr_q_us[2];  /* microsegundos del hilo: sin trabajo y presentando (espera a la GPU) */
+static uint32_t st_ini[32], st_antes[32]; int vr_gfx_estado(uint32_t *o, int pon);
 static void run(uint32_t op, uint8_t *b) {
     switch (op) {
     case Q_FREE: gx_tex_free(*(gtex **)b); break;
@@ -60,8 +61,40 @@ static void run(uint32_t op, uint8_t *b) {
     case Q_TOPO: gx_topology(*(uint32_t *)b); break;
     case Q_CLEAR: gx_clear(*(gtex **)b, (float *)(b + 4)); break;
     case Q_DRAW: gx_draw((gdraw *)b); break;
+    /* paneles grabados: se repiten partiendo del mismo estado que cuando se grabaron, y luego se deja todo como estaba */
+    case Q_GRABA: vr_gfx_estado(st_ini, 0); break;
+    case Q_REPITE: vr_gfx_estado(st_antes, 0); vr_gfx_estado(st_ini, 1); break;
+    case Q_REPITE_FIN: vr_gfx_estado(st_antes, 1); break;
     case Q_PRESENT: { uint32_t t = sceKernelGetProcessTimeLow(); gx_present(); vr_q_us[1] += sceKernelGetProcessTimeLow() - t; } sceKernelSignalSema(s_frame, 1); break;
     }
+}
+/* Grupo de dibujos de una superficie (ver vr_gfx_grupo en gfx.c). Desde la primera casilla se mira la cola hasta que cambie la
+   superficie, esperando a que el juego la llene; si el juego espera por nosotros (prisa), vale con lo que haya. */
+int vr_gfx_estado(uint32_t *o, int pon); void vr_gfx_grupo(int modo, float z); int vr_gfx_casilla(const gdraw *d);
+static volatile int prisa; volatile int vr_grupo = 1; uint32_t vr_gr[4];  /* grupos, casillas, resto, us esperando */
+static int es_estado(uint32_t o) { return o >= Q_TEX && o <= Q_TOPO; }
+static uint32_t grupo(void) {  /* desde tail; devuelve hasta donde ha dibujado, o tail si no merece la pena */
+    enum { MAX = 200, EST = 32 }; static struct { uint32_t pos; int i; uint32_t e[EST]; } c[MAX]; uint32_t e0[EST], pos = tail; int n = 0, k = 0;
+    vr_gfx_estado(e0, 0);
+    for (;;) {
+        if (pos == head) { if (prisa || QSZ - (head - tail) < QSZ / 3) break; uint32_t t = sceKernelGetProcessTimeLow(); idle = 1; BAR(); if (pos == head && !prisa) { SceUInt to = 1000; sceKernelWaitSema(s_work, 1, &to); } idle = 0; t = sceKernelGetProcessTimeLow() - t; vr_gr[3] += t; vr_q_us[0] += t; continue; }
+        BAR(); qh *h = (qh *)(q + pos % QSZ);
+        if (h->op == Q_DRAW) { if (n < MAX && vr_gfx_casilla((gdraw *)(h + 1))) { c[n].pos = pos; c[n].i = k; vr_gfx_estado(c[n].e, 0); n++; } if (++k >= 2000) { pos += h->size; break; } }
+        else if (es_estado(h->op)) run(h->op, (uint8_t *)(h + 1)); else if (h->op != Q_WRAP) break;
+        pos += h->size;
+    }
+    if (n < 4) { vr_gfx_estado(e0, 1); return tail; }
+    const uint32_t fin = pos; vr_gr[0]++; vr_gr[1] += (uint32_t)n; vr_gr[2] += (uint32_t)(k - n);
+#define ZETA(i) (1.0f - (float)((i) + 1) / 1024.0f)
+    for (int j = n; j-- > 0;) { vr_gfx_estado(c[j].e, 1); vr_gfx_grupo(1, ZETA(c[j].i)); gx_draw((gdraw *)(q + c[j].pos % QSZ + sizeof(qh))); }
+    vr_gfx_estado(e0, 1); int j = 0; k = 0;
+    for (pos = tail; pos != fin;) {
+        qh *h = (qh *)(q + pos % QSZ);
+        if (h->op == Q_DRAW) { if (j < n && c[j].pos == pos) j++; else { vr_gfx_grupo(2, ZETA(k)); gx_draw((gdraw *)(h + 1)); } k++; }
+        else if (h->op != Q_WRAP) run(h->op, (uint8_t *)(h + 1));
+        pos += h->size;
+    }
+    vr_gfx_grupo(0, 0); return fin;
 }
 static int worker(SceSize a, void *p) {
     (void)a; (void)p;
@@ -72,10 +105,12 @@ static int worker(SceSize a, void *p) {
             idle = 0; continue;
         }
         BAR(); qh *h = (qh *)(q + tail % QSZ);
+        if (h->op == Q_DRAW && vr_grupo && vr_gfx_casilla((gdraw *)(h + 1))) {
+            const uint32_t t = sceKernelGetProcessTimeLow(), w = vr_gr[3], f = grupo(); if (f != tail) { vr_ops[Q_DRAW][1] += sceKernelGetProcessTimeLow() - t - (vr_gr[3] - w); vr_ops[Q_DRAW][0]++; BAR(); tail = f; continue; } }
         if (h->op != Q_WRAP) { uint32_t t = sceKernelGetProcessTimeLow(), o = h->op; run(o, (uint8_t *)(h + 1)); t = sceKernelGetProcessTimeLow() - t;
             static gtex *rt; static uint32_t key; 
             if (o == Q_TARGET) { gtex *n = *(gtex **)(h + 1); if (n != rt) { rt = n; vr_ops[14][0]++; } }
-            key = o; vr_ops[key][0]++; vr_ops[key][1] += t; if (o == Q_DRAW && t > 1000) { gdraw *g = (gdraw *)(h + 1); static uint32_t lg; vr_ops[15][0]++; vr_ops[15][1] += t; if (lg++ % 97 == 0) vr_log("  dibujo lento: %u us, destino %ux%u, %u vertices, shader %d\n", (unsigned)t, rt ? (unsigned)rt->w : 0, rt ? (unsigned)rt->h : 0, (unsigned)g->count, g->sh != 0); } }
+            key = o; if (o <= Q_PRESENT) { vr_ops[key][0]++; vr_ops[key][1] += t; } if (o == Q_DRAW && t > 1000) { gdraw *g = (gdraw *)(h + 1); static uint32_t lg; vr_ops[15][0]++; vr_ops[15][1] += t; if (lg++ % 97 == 0) vr_log("  dibujo lento: %u us, destino %ux%u, %u vertices, shader %d\n", (unsigned)t, rt ? (unsigned)rt->w : 0, rt ? (unsigned)rt->h : 0, (unsigned)g->count, g->sh != 0); } }
         BAR(); tail += h->size;
     }
     return 0;
@@ -83,12 +118,38 @@ static int worker(SceSize a, void *p) {
 static void kick(void) { BAR(); if (idle) { idle = 0; sceKernelSignalSema(s_work, 1); } }
 static void *put(uint32_t n) {  /* sitio para una orden con n bytes de datos, siempre seguidos */
     uint32_t sz = (n + sizeof(qh) + 15u) & ~15u, left = QSZ - head % QSZ, need = sz > left ? sz + left : sz;
-    while (QSZ - (head - tail) < need) { kick(); sceKernelDelayThread(100); }
+    while (QSZ - (head - tail) < need) { prisa = 1; sceKernelSignalSema(s_work, 1); sceKernelDelayThread(100); } prisa = 0;
     if (sz > left) { qh *w = (qh *)(q + head % QSZ); w->op = Q_WRAP; w->size = left; BAR(); head += left; }
     qh *h = (qh *)(q + head % QSZ); h->size = sz; return h + 1;
 }
-static void end(void *p, uint32_t op) { qh *h = (qh *)p - 1; h->op = op; BAR(); head += h->size; }
-static void drain(void) { while (tail != head) { kick(); sceKernelDelayThread(100); } }
+enum { GRMAX = 1 << 20 }; static uint8_t *gr; static uint32_t gr_n; static int gr_on, gr_ok;  /* lo grabado: ordenes tal cual, cada una con su sitio en la cola */
+static void end(void *p, uint32_t op) {
+    qh *h = (qh *)p - 1; h->op = op;
+    if (gr_on) {
+        if (op == Q_FREE || op == Q_UPLOAD || op == Q_PRESENT || gr_n + h->size + 16u > GRMAX) gr_ok = 0;
+        else { uint32_t *c = (uint32_t *)(gr + gr_n); c[0] = W32(h); memcpy(c + 4, h, h->size); gr_n += h->size + 16u; }
+    } else if (op == Q_FREE) gr_ok = 0;
+    BAR(); head += h->size;
+}
+void vr_graba(int si) {
+    if (!gr && !(gr = malloc(GRMAX))) return;
+    if (si) { end(put(0), Q_GRABA); gr_n = 0; gr_ok = 1; }
+    gr_on = si;
+}
+int vr_grabado(void) { return gr_ok && !gr_on; }
+void vr_repite(void) {
+    end(put(0), Q_REPITE);
+    for (uint32_t i = 0; i < gr_n;) {
+        const uint32_t *c = (const uint32_t *)(gr + i); const qh *o = (const qh *)(c + 4); uint8_t *p = put(o->size - sizeof(qh)); memcpy(p, o + 1, o->size - sizeof(qh));
+        if (o->op == Q_DRAW) {  /* los punteros van dentro de la propia orden */
+            gdraw *g = (gdraw *)p; const uint32_t mueve = W32(p) - (c[0] + (uint32_t)sizeof(qh));
+            g->verts += mueve; g->mvp = (const float *)(W32(g->mvp) + mueve); if (g->wv) g->wv = (const float *)(W32(g->wv) + mueve); if (g->ucb) g->ucb += mueve;
+        }
+        i += o->size + 16u; end(p, o->op);
+    }
+    end(put(0), Q_REPITE_FIN); kick();
+}
+static void drain(void) { prisa = 1; while (tail != head) { sceKernelSignalSema(s_work, 1); sceKernelDelayThread(100); } prisa = 0; }
 static void put_copy(uint32_t op, const void *d, uint32_t n) { void *p = put(n); memcpy(p, d, n); end(p, op); }
 
 void vr_gfxq_init(void) {
@@ -125,6 +186,6 @@ void vr_gfx_draw(const gdraw *d) {
     o += 64;
     if (nu) { memcpy(o, d->ucb, d->ucb_size); g->ucb = o; o += nu; }
     memcpy(o, d->verts, d->count * d->stride); g->verts = o;
-    end(p, Q_DRAW); kick();
+    static uint32_t ult; end(p, Q_DRAW); if (head - ult > 24576u) { ult = head; kick(); }  /* despertar al otro hilo cuesta ~8 us: no en cada dibujo */
 }
 void vr_gfx_present(void) { sceKernelWaitSema(s_frame, 1, NULL); end(put(0), Q_PRESENT); kick(); }

@@ -91,6 +91,10 @@ static void keys_init(void) {
     h2_log("present: %d teclas programadas, volcado cada %d\n", nkeys, dump_every);
 }
 static void keys_frame(IDXGISwapChain *sc, LONG n) {
+    if (getenv("H2_PAD") && n % 30 == 0) {  /* sin foco el juego no lee el mando: se le dice que lo tiene, sin quitarselo a nadie */
+        DXGI_SWAP_CHAIN_DESC d; IDXGISwapChain_GetDesc(sc, &d);
+        PostMessageA(d.OutputWindow, WM_ACTIVATEAPP, 1, 0); PostMessageA(d.OutputWindow, WM_ACTIVATE, WA_ACTIVE, 0); PostMessageA(d.OutputWindow, WM_SETFOCUS, 0, 0);
+    }
     for (int i = 0; i < nkeys; i++) {
         int down = keys[i].f == n, up = keys[i].f + keys[i].hold == n;
         if (!down && !up) continue;
@@ -164,8 +168,36 @@ static void h2_builtins(void) {
     }
     if (f) fclose(f);
 }
+/* Reloj simulado (H2_RELOJ=1): desde el primer fotograma el tiempo solo avanza cuando el hilo del juego mira el reloj
+   (20 us) o duerme, y no se espera a la pantalla. Las pruebas van a toda velocidad y salen iguales cada vez. En us. */
+static volatile uint64_t rj_t; static DWORD rj_hilo; static int rj_on = -1;
+static uint64_t rj_real(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (uint64_t)((double)c.QuadPart * 1e6 / (double)f.QuadPart); }
+static uint64_t rj_mira(void) { if (!rj_hilo) return rj_real(); if (GetCurrentThreadId() == rj_hilo) rj_t += 20; return rj_t; }
+uint64_t imp_KERNEL32_QueryPerformanceCounter(uint32_t esp, uint32_t ecx, uint32_t edx) { (void)ecx; (void)edx; const uint64_t t = rj_mira(); memcpy(P(LD32(esp + 4)), &t, 8); g_esp = esp + 8; return 1; }
+uint64_t imp_KERNEL32_QueryPerformanceFrequency(uint32_t esp, uint32_t ecx, uint32_t edx) { (void)ecx; (void)edx; const uint64_t t = 1000000; memcpy(P(LD32(esp + 4)), &t, 8); g_esp = esp + 8; return 1; }
+uint64_t imp_KERNEL32_GetTickCount(uint32_t esp, uint32_t ecx, uint32_t edx) { (void)ecx; (void)edx; g_esp = esp + 4; return (uint32_t)(rj_mira() / 1000u); }
+/* el motor espera al fotograma siguiente con este temporizador (plazo relativo, en -100 ns) */
+uint64_t imp_KERNEL32_SetWaitableTimer(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx; LARGE_INTEGER d; memcpy(&d, P(LD32(esp + 8)), 8);
+    if (rj_hilo && GetCurrentThreadId() == rj_hilo && d.QuadPart < 0) { rj_t += (uint64_t)(-d.QuadPart) / 10u; d.QuadPart = 1; /* plazo ya vencido: con uno corto Windows espera hasta 15 ms */ }
+    const BOOL r = SetWaitableTimer((HANDLE)(uintptr_t)LD32(esp + 4), &d, (LONG)LD32(esp + 12), NULL, NULL, (BOOL)LD32(esp + 24)); g_esp = esp + 28; return (uint32_t)r;
+}
+uint64_t imp_KERNEL32_Sleep(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    (void)ecx; (void)edx; const uint32_t ms = LD32(esp + 4);
+    if (rj_hilo && GetCurrentThreadId() == rj_hilo) { rj_t += ms ? ms * 1000u : 20u; Sleep(0); } else Sleep(ms);
+    g_esp = esp + 8; return 0;
+}
+/* espera al refresco del monitor: con el reloj simulado, saltar al siguiente multiplo de 1/60 s */
+static HRESULT (STDMETHODCALLTYPE *real_vblank)(IDXGIOutput *);
+static HRESULT STDMETHODCALLTYPE hook_vblank(IDXGIOutput *o) {
+    if (!rj_hilo) return real_vblank(o);
+    if (GetCurrentThreadId() == rj_hilo) rj_t = (rj_t * 60u / 1000000u + 1u) * 1000000u / 60u + 1u;
+    return S_OK;
+}
 static HRESULT STDMETHODCALLTYPE hook_present(IDXGISwapChain *sc, UINT sync, UINT flags) {
     LONG n = InterlockedIncrement(&nframes);
+    if (rj_on < 0) { const char *e = getenv("H2_RELOJ"); rj_on = e && *e == '1'; if (rj_on) { rj_t = rj_real(); rj_hilo = GetCurrentThreadId(); } }
+    if (rj_on) sync = 0;
     if (n == 300) h2_builtins();
     if (FAE_MEMUSED && n % 300 == 0) h2_log("memoria de GameMaker en %ld: %u KiB en %u bloques\n", n, LD32(D(FAE_MEMUSED)) >> 10, LD32(D(FAE_MEMBLOCKS)));
     if (n % 600 == 0) { extern unsigned char g_cov[]; const char *e = getenv("H2_COV"); FILE *o = e ? fopen(e, "wb") : NULL; if (o) { fwrite(g_cov, 1, 32u << 20, o); fclose(o); } }
@@ -173,7 +205,7 @@ static HRESULT STDMETHODCALLTYPE hook_present(IDXGISwapChain *sc, UINT sync, UIN
     keys_frame(sc, n); prof_frame(n);
     if (dump_every ? n % dump_every == 0 :
         (n == 30 || n == 120 || n == 300 || n == 600 || (n % 900 == 0 && n <= 9000))) dump(sc, n);
-    { extern void h2_d3d_frame(int); HRESULT r = real_present(sc, sync, flags); h2_d3d_frame((int)n); return r; }
+    { extern void h2_d3d_frame(int); HRESULT r = rj_on && n % 60 ? S_OK : real_present(sc, sync, flags);  /* con el reloj simulado casi nunca se ensena: Windows frenaba a su ritmo */ h2_d3d_frame((int)n); return r; }
 }
 
 void h2_present_init(void) {
@@ -198,6 +230,11 @@ void h2_present_init(void) {
     real_present = (present_fn)vt[8];
     vt[8] = (void *)hook_present;
     VirtualProtect(&vt[8], sizeof(void *), old, &old);
+    IDXGIOutput *ou = NULL;
+    if (SUCCEEDED(IDXGISwapChain_GetContainingOutput(sc, &ou)) && ou) {
+        void **vo = *(void ***)ou; VirtualProtect(&vo[10], sizeof(void *), PAGE_EXECUTE_READWRITE, &old);
+        *(void **)&real_vblank = vo[10]; vo[10] = (void *)hook_vblank; VirtualProtect(&vo[10], sizeof(void *), old, &old); IDXGIOutput_Release(ou);
+    }
     h2_log("present: interceptado (tabla %p), fotogramas en %s\n", (void *)vt, frames_dir);
     IDXGISwapChain_Release(sc); ID3D11DeviceContext_Release(ctx); ID3D11Device_Release(dev);
     DestroyWindow(w);

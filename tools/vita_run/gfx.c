@@ -15,6 +15,7 @@
 #include <psp2/gxm.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include "../comun/sombras.h"
 #include "vr.h"
 #include "gfxq_names.h"
 #include "gfx.h"
@@ -24,6 +25,7 @@
 #include "comun/vdatos.h"
 
 #define SCREEN_H 544
+/* #define GPU_BANCO */
 #define VRAM_POOL (92u << 20)     /* CDRAM para vitaGL (64 son el atlas); el resto, para el heap del juego */
 #define ATLAS 4096
 #define NSLOT ((ATLAS / LT_S) * (ATLAS / LT_S))
@@ -56,9 +58,9 @@ int __wrap_sceGxmBeginScene(SceGxmContext *c, unsigned int f, const SceGxmRender
 /* --- shader basico --- */
 static const char VS[] =
     "attribute vec3 p; attribute vec4 c; attribute vec2 t;\n"
-    "uniform mat4 m; uniform vec4 wz; uniform vec2 fg; uniform float fy;\n"
+    "uniform mat4 m; uniform vec4 wz; uniform vec2 fg; uniform float fy; uniform float fz;\n"
     "varying vec4 vc; varying vec2 vt; varying float vf;\n"
-    "void main() { vec4 o = m * vec4(p, 1.0); o.y = o.y * fy; gl_Position = o; vc = c; vt = t;\n"
+    "void main() { vec4 o = m * vec4(p, 1.0); o.y = o.y * fy; o.z = fz * o.w; gl_Position = o; vc = c; vt = t;\n"
     "  vf = (dot(wz, vec4(p, 1.0)) - fg.x) * fg.y; }\n";
 #define FRAG(test) \
     "precision mediump float;\n" \
@@ -66,7 +68,7 @@ static const char VS[] =
     "varying vec4 vc; varying vec2 vt; varying float vf;\n" \
     "void main() { vec4 k = texture2D(s, vt) * vc;\n" test \
     "  k.rgb = mix(k.rgb, fc.rgb, clamp(vf, 0.0, 1.0) * fc.a); gl_FragColor = k; }\n"
-typedef struct { GLuint id; GLint m, wz, fg, fy, s, fc, ar; } prog;
+typedef struct { GLuint id; GLint m, wz, fg, fy, fz, s, fc, ar; } prog;
 static prog P_plain, P_test;  /* sin y con prueba de alfa (discard es caro en esta GPU) */
 static GLuint white;
 
@@ -84,7 +86,7 @@ static void program(prog *q, const char *fs) {
     GLint ok = 0; glGetProgramiv(q->id, GL_LINK_STATUS, &ok);
     q->m = glGetUniformLocation(q->id, "m"); q->wz = glGetUniformLocation(q->id, "wz"); q->fg = glGetUniformLocation(q->id, "fg");
     q->fy = glGetUniformLocation(q->id, "fy"); q->s = glGetUniformLocation(q->id, "s"); q->fc = glGetUniformLocation(q->id, "fc");
-    q->ar = glGetUniformLocation(q->id, "ar");
+    q->ar = glGetUniformLocation(q->id, "ar"); q->fz = glGetUniformLocation(q->id, "fz");
     vr_log("programa %u: enlace %d, uniformes m%d wz%d fg%d fy%d s%d fc%d ar%d\n", (unsigned)q->id, ok, q->m, q->wz, q->fg, q->fy, q->s, q->fc, q->ar);
 }
 
@@ -317,9 +319,27 @@ static GLenum factor(uint32_t f) {
 static GLenum eq(uint32_t o) { return o == 2 ? GL_FUNC_SUBTRACT : o == 3 ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD; }
 
 static uint32_t *blend_on(void) { return &blend[0]; }
+/* Grupo (gfxq.c): las casillas son opacas o transparentes del todo, sin medias tintas, y se tapan unas a otras (pintaban 3,4
+   pantallas por fotograma). Se pintan antes que lo demas y de delante a atras, con profundidad = orden de dibujo; el resto va
+   despues, en su orden, y la GPU se salta lo que queda detras. La imagen es la misma. */
+static int gr_modo; static float gr_z;   /* 0 normal, 1 casillas, 2 lo demas */
+int vr_gfx_estado(uint32_t *o, int pon) {  /* copia (o repone) el estado que dejan las ordenes; devuelve las palabras */
+    struct { void *p; uint32_t n; } E[] = {{&cur_rt, 4}, {cur_tex, 12}, {vp, 16}, {sc, 16}, {&scissor_on, 4}, {&cur_linear, 4}, {&cur_wrap, 4}, {blend, 32}, {&topo, 4}}; uint32_t k = 0;
+    for (unsigned i = 0; i < sizeof E / sizeof *E; i++) { if (pon) memcpy(E[i].p, o + k, E[i].n); else memcpy(o + k, E[i].p, E[i].n); k += E[i].n / 4; }
+    return (int)k;
+}
+void vr_gfx_grupo(int modo, float z) {
+    if (modo != gr_modo) {
+        if (modo == 1) { glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LEQUAL); glClearDepthf(1.0f); glClear(GL_DEPTH_BUFFER_BIT); }
+        else if (modo == 2) { glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
+        else { glDepthMask(GL_TRUE); glDisable(GL_DEPTH_TEST); }
+        gr_modo = modo;
+    }
+    gr_z = z;
+}
 /* --- shaders del juego --- */
 typedef struct { char name[32]; int off, cols; GLint loc; } guni;
-struct gshader { uint8_t sum[16]; int idx, state, nu; guni u[32]; GLuint id; GLint m, fy, s, sc; int use_c; };  /* state: 0 sin compilar, 1 bien, -1 no */
+struct gshader { uint8_t sum[16]; int idx, state, nu; guni u[32]; GLuint id; GLint m, fy, fz, s, sc, sv; int use_c; };  /* state: 0 sin compilar, 1 bien, -1 no */
 static struct gshader gsh[16]; static int ngsh;
 static uint32_t R32(const uint8_t *b, uint32_t o) { uint32_t v; memcpy(&v, b + o, 4); return v; }
 struct gshader *vr_gfx_shader(const void *dxbc, uint32_t n) {
@@ -340,29 +360,48 @@ struct gshader *vr_gfx_shader(const void *dxbc, uint32_t n) {
     }
     vr_log("  shader %s: %d constantes\n", vd_shader_name(k), g->nu); ngsh++; return g;
 }
+/* Casillas, agua y objetos: version corta (sombras.h). Las casillas gastaban 30 de los 48 ms de la GPU */
+static void gsh_locs(struct gshader *g) {
+    g->m = glGetUniformLocation(g->id, "m"); g->fy = glGetUniformLocation(g->id, "fy"); g->fz = glGetUniformLocation(g->id, "fz"); g->s = glGetUniformLocation(g->id, "gm_BaseTexture"); g->sc = glGetUniformLocation(g->id, "fae_s"); g->sv = glGetUniformLocation(g->id, "fae_v");
+    for (int i = 0; i < g->nu; i++) g->u[i].loc = glGetUniformLocation(g->id, g->u[i].name);
+}
+static int gsh_corto(struct gshader *g) {
+    uint64_t t0 = sceKernelGetProcessTimeWide(); const char *fs = NULL; for (unsigned i = 0; i < sizeof SOMBRAS / sizeof *SOMBRAS; i++) if (!strcmp(SOMBRAS[i].nombre, vd_shader_name(g->idx))) fs = SOMBRAS[i].fs;
+    if (!fs) return 0;
+    GLint x = 0, y = 0, ok = 0; GLuint v = shader(GL_VERTEX_SHADER, SO_VS), f = shader(GL_FRAGMENT_SHADER, fs); glGetShaderiv(v, GL_COMPILE_STATUS, &x); glGetShaderiv(f, GL_COMPILE_STATUS, &y);
+    if (x && y) {
+        g->id = glCreateProgram(); glAttachShader(g->id, v); glAttachShader(g->id, f); glBindAttribLocation(g->id, 0, "p"); glBindAttribLocation(g->id, 1, "c"); glBindAttribLocation(g->id, 2, "t"); glBindAttribLocation(g->id, 3, "o");
+        glLinkProgram(g->id); glGetProgramiv(g->id, GL_LINK_STATUS, &ok); g->use_c = 1; gsh_locs(g);
+    }
+    vr_log("  shader %s corto: vertices %d, fragmentos %d, enlace %d, %u ms\n", vd_shader_name(g->idx), x, y, ok, (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
+    if (ok) g->state = 1; return ok;
+}
 /* El GLSL ES del juego, sin su cabecera (niebla y prueba de alfa, que estos shaders no usan). Las coordenadas siguen siendo las de la
    pagina, como espera el juego; al leer la textura se pasan al atlas: * fae_s + fae_o */
 static void gsh_compile(struct gshader *g) {
+    if (gsh_corto(g)) return;
     uint64_t t0 = sceKernelGetProcessTimeWide(); char *src = vd_shader_source(g->idx); g->state = -1; if (!src) return;
     const char *a = strstr(src, "varying"), *mn = a ? strstr(a, "void main") : NULL; char *fs = malloc(strlen(src) + 1024); if (!mn || !fs) { free(src); free(fs); return; }
     int po = strstr(a, "v_vPosition") != NULL; g->use_c = strstr(a, "v_vColour") != NULL;
     char *o = fs + sprintf(fs, "precision highp float;\nuniform sampler2D gm_BaseTexture;\nuniform vec2 fae_s;\n");
-    memcpy(o, a, (size_t)(mn - a)); o += mn - a; o += sprintf(o, "varying vec2 fae_o;\nvec4 fae_tex(vec2 c) { return texture2D(gm_BaseTexture, c * fae_s + fae_o); }\n");
+    memcpy(o, a, (size_t)(mn - a)); o += mn - a; o += sprintf(o, "varying vec2 fae_o;\nvarying vec2 fae_uv;\nvec4 fae_tex(vec2 c) { return texture2D(gm_BaseTexture, c * fae_s + fae_o); }\n");
     for (const char *p = mn; *p;) {
-        if (!strncmp(p, "texture2D", 9)) { const char *q = p + 9; while (*q == ' ' || *q == '(') q++; if (!strncmp(q, "gm_BaseTexture", 14)) { q += 14; while (*q == ' ' || *q == ',') q++; o += sprintf(o, "fae_tex("); p = q; continue; } }
+        if (!strncmp(p, "texture2D", 9)) { const char *q = p + 9; while (*q == ' ' || *q == '(') q++; if (!strncmp(q, "gm_BaseTexture", 14)) { q += 14; while (*q == ' ' || *q == ',') q++;
+            /* sitio de la textura sin tocar: ya viene calculado de los vertices y la GPU la lee por adelantado (calcularlo aqui costaba 40 ms) */
+            if (!strncmp(q, "v_vTexcoord", 11)) { const char *z = q + 11; while (*z == ' ') z++; if (*z == ')') { o += sprintf(o, "texture2D(gm_BaseTexture, fae_uv)"); p = z + 1; continue; } }
+            o += sprintf(o, "fae_tex("); p = q; continue; } }
         *o++ = *p++;
     }
     *o = 0; char vs[900];
-    snprintf(vs, sizeof vs, "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy;\nvarying vec2 v_vTexcoord;\n%s%svarying vec2 fae_o;\n"
-             "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; gl_Position = q; v_vTexcoord = t; fae_o = o;%s%s }\n",
+    snprintf(vs, sizeof vs, "attribute vec3 p; attribute vec4 c; attribute vec2 t; attribute vec2 o; uniform mat4 m; uniform float fy; uniform float fz; uniform vec2 fae_v;\nvarying vec2 v_vTexcoord;\n%s%svarying vec2 fae_o;\nvarying vec2 fae_uv;\n"
+             "void main() { vec4 q = m * vec4(p, 1.0); q.y = q.y * fy; q.z = fz * q.w; gl_Position = q; v_vTexcoord = t; fae_o = o; fae_uv = t * fae_v + o;%s%s }\n",
              g->use_c ? "varying vec4 v_vColour;\n" : "", po ? "varying vec2 v_vPosition;\n" : "", g->use_c ? " v_vColour = c;" : "", po ? " v_vPosition = p.xy;" : "");
     GLint x = 0, y = 0, ok = 0; GLuint v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs); glGetShaderiv(v, GL_COMPILE_STATUS, &x); glGetShaderiv(f, GL_COMPILE_STATUS, &y);
     if (x && y) {
         g->id = glCreateProgram(); glAttachShader(g->id, v); glAttachShader(g->id, f);
         glBindAttribLocation(g->id, 0, "p"); if (g->use_c) glBindAttribLocation(g->id, 1, "c"); glBindAttribLocation(g->id, 2, "t"); glBindAttribLocation(g->id, 3, "o");
         glLinkProgram(g->id); glGetProgramiv(g->id, GL_LINK_STATUS, &ok);
-        g->m = glGetUniformLocation(g->id, "m"); g->fy = glGetUniformLocation(g->id, "fy"); g->s = glGetUniformLocation(g->id, "gm_BaseTexture"); g->sc = glGetUniformLocation(g->id, "fae_s");
-        for (int i = 0; i < g->nu; i++) g->u[i].loc = glGetUniformLocation(g->id, g->u[i].name);
+        gsh_locs(g);
     }
     g->state = ok ? 1 : -1; free(src); free(fs);
     vr_log("  shader %s: vertices %d, fragmentos %d, enlace %d, %u ms\n", vd_shader_name(g->idx), x, y, ok, (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
@@ -370,6 +409,12 @@ static void gsh_compile(struct gshader *g) {
 /* todos durante la carga: compilar en partida la pararia */
 static void gsh_compile_all(void) { static int done; for (; done < ngsh; done++) if (!gsh[done].state) gsh_compile(&gsh[done]); }
 
+int vr_gfx_casilla(const gdraw *d) {  /* 1 si es una casilla que se puede adelantar */
+    static const uint32_t B[8] = {1, 5, 6, 1, 0, 0, 1, 15}; const struct gshader *g = d->sh;
+    if (!g || g->state != 1 || !cur_rt || cur_rt->backbuf || topo != 4 || strcmp(vd_shader_name(g->idx), "shader_tile_body")) return 0;
+    for (int i = 0; i < 8; i++) if (i != 4 && i != 5 && blend[i] != B[i]) return 0;
+    return (blend[4] == 5 || blend[4] == 2) && blend[5] == 6;
+}
 static uint32_t n_draw, n_skip;
 /* Triangulos con alfa 0 en sus tres vertices: con mezcla SRC_ALPHA no se ven, pero la GPU los pinta. 1: no queda nada. */
 static int drop_invisible(gdraw *d) {
@@ -423,22 +468,63 @@ static void draw_page(const gdraw *d, const struct gshader *g, const lt_page *p)
         submit(d, g, (const uint8_t *)out, sizeof *out, 0, 12, 16, 24, (uint32_t)n);
     }
 }
+/* GPU_BANCO: pruebas; cada 40 fotogramas quita una clase de dibujo y mide lo que tarda la GPU (glFinish antes de presentar) */
+#ifdef GPU_BANCO
+static int gb_modo, gb_lista; static uint64_t gb_us[10]; static uint32_t gb_n[10];
+static const char *const GB[10] = {"normal", "sin shaders del juego", "sin shader_tile_body", "sin lo que lleva shader", "sin shader_water", "nada de relleno", "sin mezcla", "sin atlas", "sin superficies", "sin prueba de alfa"};
+static float gb_area(const gdraw *d) {  /* pixeles que cubre, contando los repetidos */
+    float a = 0; uint32_t n = topo == 5 ? (d->count > 2 ? d->count - 2 : 0) : topo == 4 ? d->count / 3 : 0;
+    const float w = (cur_rt->backbuf ? 960.f : (float)vp[2]) / 2, h = (cur_rt->backbuf ? 540.f : (float)vp[3]) / 2;
+    for (uint32_t i = 0; i < n; i++) { float x[3], y[3]; for (int j = 0; j < 3; j++) { float q[3]; memcpy(q, d->verts + (topo == 5 ? i + (uint32_t)j : i * 3 + (uint32_t)j) * d->stride + d->o_pos, 12); const float *m = d->mvp;
+        x[j] = m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12]; y[j] = m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13]; x[j] = (x[j] < -1 ? -1 : x[j] > 1 ? 1 : x[j]) * w; y[j] = (y[j] < -1 ? -1 : y[j] > 1 ? 1 : y[j]) * h; }
+        const float z = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]); a += (z < 0 ? -z : z) / 2; }
+    return a;
+}
+static int gb_quita(gdraw *d) {
+    if (!cur_rt) return 0;
+    const float a = gb_lista ? gb_area(d) : 0; const gtex *t = d->textured ? cur_tex[0] : NULL;
+    if (gb_lista) vr_log("  gpu: destino %ux%u%s, %s, textura %s %ux%u%s, %u vertices, %d pixeles, mezcla %u:%u:%u, alfa %d, filtro %d\n", (unsigned)cur_rt->w, (unsigned)cur_rt->h, cur_rt->backbuf ? " (pantalla)" : "", d->sh ? vd_shader_name(d->sh->idx) : "basico", !t ? "ninguna" : t->page ? "atlas" : t->fbo ? "superficie" : "suelta", t ? (unsigned)t->w : 0, t ? (unsigned)t->h : 0, scissor_on ? ", recorte" : "", (unsigned)d->count, (int)a, (unsigned)blend[0], (unsigned)blend[1], (unsigned)blend[2], d->atest, cur_linear);
+    switch (gb_modo) {
+    case 1: d->sh = NULL; break;
+    case 2: return d->sh && !strcmp(vd_shader_name(d->sh->idx), "shader_tile_body");
+    case 3: return d->sh != NULL;
+    case 4: return d->sh && !strcmp(vd_shader_name(d->sh->idx), "shader_water");
+    case 7: return t && t->page;
+    case 8: return t && t->fbo;
+    case 9: d->atest = 0; break;
+    }
+    return 0;
+}
+static void gb_fin(void) {
+    const uint64_t t0 = sceKernelGetProcessTimeWide(); glFinish(); const uint64_t t = sceKernelGetProcessTimeWide() - t0; static int k;
+    if (frame < 5700) return;
+    if (k > 3) { gb_us[gb_modo] += t; gb_n[gb_modo]++; }
+    gb_lista = 0; if (++k < 40) return;
+    k = 0; vr_log("gpu: %.1f ms %s\n", gb_n[gb_modo] ? (double)gb_us[gb_modo] / 1000.0 / gb_n[gb_modo] : 0.0, GB[gb_modo]); gb_us[gb_modo] = gb_n[gb_modo] = 0; gb_modo = (gb_modo + 1) % 10; if (!gb_modo) gb_lista = 1;
+}
+#endif
 void vr_gfx_draw(const gdraw *d) {
     if (!ready) return;
     if (!d->count || !d->verts || topo < 1 || topo > 5 || !d->mvp) { n_skip++; return; }
     gdraw vis = *d; d = &vis;
     if (drop_invisible(&vis)) return;
+#ifdef GPU_BANCO
+    if (gb_quita(&vis)) return;
+#endif
     gtex *t = d->textured ? cur_tex[0] : NULL; const lt_page *pg = t && t->page && pages && atlas && d->o_tex >= 0 ? &pages[t->page - 1] : NULL;
     if (d->textured && (!t || (!t->id && !pg))) { n_skip++; return; }
     if (d->atest && d->aref < 0.002f && blend[0] && blend[1] == 5 && (blend[2] == 6 || blend[2] == 2) && (blend[5] == 6 || blend[5] == 2)) vis.atest = 0;  /* con alfa 0 la mezcla ya no cambia nada */
     if (!target(cur_rt)) { n_skip++; return; }
     int q[4]; rect(cur_rt, vp, q); glViewport(q[0], q[1], q[2], q[3]);
     if (scissor_on) { rect(cur_rt, sc, q); glEnable(GL_SCISSOR_TEST); glScissor(q[0], q[1], q[2], q[3]); } else glDisable(GL_SCISSOR_TEST);
-    if (blend[0]) {
+    if (blend[0] && gr_modo != 1) {
         glEnable(GL_BLEND); glBlendFuncSeparate(factor(blend[1]), factor(blend[2]), factor(blend[4]), factor(blend[5]));
         glBlendEquationSeparate(eq(blend[3]), eq(blend[6]));
     } else glDisable(GL_BLEND);
     glColorMask(blend[7] & 1, (blend[7] >> 1) & 1, (blend[7] >> 2) & 1, (blend[7] >> 3) & 1);
+#ifdef GPU_BANCO
+    if (gb_modo == 5) { glEnable(GL_SCISSOR_TEST); glScissor(0, 0, 1, 1); } else if (gb_modo == 6) glDisable(GL_BLEND);
+#endif
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, pg ? atlas_id : t ? t->id : white);
     int *lin = pg ? &atlas_linear : t ? &t->linear : NULL;
     if (lin && *lin != cur_linear) { GLint f = cur_linear ? GL_LINEAR : GL_NEAREST; *lin = cur_linear; glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f); }
@@ -448,8 +534,8 @@ void vr_gfx_draw(const gdraw *d) {
     if (g && (g->state < 0 || d->o_tex < 0)) g = NULL;
     const float fy = cur_rt->backbuf ? 1.0f : -1.0f;
     if (g) {
-        glUseProgram(g->id); glUniformMatrix4fv(g->m, 1, GL_FALSE, d->mvp); glUniform1f(g->fy, fy); glUniform1i(g->s, 0);
-        if (pg) glUniform2f(g->sc, (float)pg->w / ATLAS, (float)pg->h / ATLAS); else glUniform2f(g->sc, 1, 1);
+        glUseProgram(g->id); glUniformMatrix4fv(g->m, 1, GL_FALSE, d->mvp); glUniform1f(g->fy, fy); glUniform1f(g->fz, gr_z); glUniform1i(g->s, 0);
+        { const float ax = pg ? (float)pg->w / ATLAS : 1, ay = pg ? (float)pg->h / ATLAS : 1; if (g->sc != -1) glUniform2f(g->sc, ax, ay); if (g->sv != -1) glUniform2f(g->sv, ax, ay); }
         for (int i = 0; i < g->nu; i++) {
             const guni *u = &g->u[i]; float x[4]; if (u->loc == -1 || !d->ucb || u->cols < 1 || u->cols > 4 || (uint32_t)(u->off + 4 * u->cols) > d->ucb_size) continue;
             memcpy(x, d->ucb + u->off, 4 * (size_t)u->cols);
@@ -458,7 +544,7 @@ void vr_gfx_draw(const gdraw *d) {
     } else {
         const prog *q = d->atest ? &P_test : &P_plain; glUseProgram(q->id); glUniformMatrix4fv(q->m, 1, GL_FALSE, d->mvp);
         glUniform4f(q->wz, d->wv ? d->wv[2] : 0, d->wv ? d->wv[6] : 0, d->wv ? d->wv[10] : 0, d->wv ? d->wv[14] : 0); glUniform2f(q->fg, d->fog_start, d->fog_rcp);
-        glUniform1f(q->fy, fy); glUniform1i(q->s, 0); glUniform4f(q->fc, d->fog_col[0], d->fog_col[1], d->fog_col[2], d->fog ? 1.0f : 0.0f);
+        glUniform1f(q->fy, fy); glUniform1f(q->fz, gr_z); glUniform1i(q->s, 0); glUniform4f(q->fc, d->fog_col[0], d->fog_col[1], d->fog_col[2], d->fog ? 1.0f : 0.0f);
         if (d->atest) glUniform1f(q->ar, d->aref);
     }
     if (pg) draw_page(d, g, pg); else submit(d, g, d->verts, d->stride, d->o_pos, d->o_col, d->o_tex, -1, d->count);
@@ -526,6 +612,9 @@ void vr_gfx_present(void) {
     if (!ready) return;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ui_draw(); capture();
+#ifdef GPU_BANCO
+    gb_fin();
+#endif
     vglSwapBuffers(GL_FALSE);
     frame++; font_check();
     if (frame < 600) gsh_compile_all();
