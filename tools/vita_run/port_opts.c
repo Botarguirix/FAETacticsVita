@@ -107,7 +107,7 @@ extern uint64_t f_2b09a60(uint32_t, uint32_t, uint32_t), f_2b09ac0(uint32_t, uin
 static void touch(uint32_t esp) {
     static int down, on, x, y; if (!on) { on = 1; sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START); }
     SceTouchData t; memset(&t, 0, sizeof t); if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) < 0) return;
-    int b = open_ ? 0 : t.reportNum >= 2 ? 2 : (int)t.reportNum; if (!b && !down) return;
+    int b = open_ ? 0 : t.reportNum >= 2 ? 2 : (int)t.reportNum; { extern volatile uint32_t at_palanca; at_palanca = (at_palanca & 1u) | (b ? 2u : 0u); } if (!b && !down) return;
     if (b) { x = t.report[0].x / 2; y = t.report[0].y / 2 - 2; if (y < 0) y = 0; if (y > 539) y = 539; ST32(D(0x31d471cu), x); ST32(D(0x31d4720u), y); }
     if (b == down || (down == 2 && b == 1)) return;
     uint32_t sp = (esp - 64u) & ~15u; ST32(sp + 4, x); ST32(sp + 8, y);

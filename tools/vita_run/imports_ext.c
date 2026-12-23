@@ -97,12 +97,15 @@ static void pad_read(uint8_t g[12]) {
     for (unsigned i = 0; i < sizeof PADS / sizeof PADS[0]; i++) if (v & PADS[i].vita) b |= PADS[i].x;
     uint8_t lt = 0; rear(&b, &lt);
     int16_t s[4] = {axis(c.lx, 0), axis(c.ly, 1), axis(c.rx, 0), axis(c.ry, 1)};
+    { extern uint32_t ca_crudo; ca_crudo = (uint32_t)c.lx << 24 | (uint32_t)c.ly << 16 | (uint32_t)c.rx << 8 | c.ry; }
     memcpy(g, &b, 2); g[2] = lt; g[3] = v & SCE_CTRL_RTRIGGER ? 255 : 0; memcpy(g + 4, s, 8);
     static uint32_t last; if (c.buttons != last) { static int n; last = c.buttons; if (n++ < 60) vr_log("  botones %08x\n", (unsigned)last); }
 }
 static uint64_t xinput_get_state(uint32_t esp) {
     if (ARG(0)) RET(2, 1167);
     static uint32_t packet; static uint8_t old[12]; uint8_t g[12]; pad_read(g);
+    { extern volatile uint32_t at_mando; memcpy((void *)&at_mando, g, 4);
+      extern volatile uint32_t at_palanca; int16_t s[4]; memcpy(s, g + 4, 8); uint32_t q = 0; for (int k = 0; k < 4; k++) { const int m = k < 2 ? 4000 : 9000; if (s[k] > m || s[k] < -m) q = 1; }  /* la derecha puede estar gastada y no volver al centro */ at_palanca = (at_palanca & 2u) | q; }
     if (memcmp(g, old, 12)) { memcpy(old, g, 12); packet++; }
     ST32(ARG(1), packet); memcpy(P(ARG(1) + 4), g, 12);
     RET(2, 0);

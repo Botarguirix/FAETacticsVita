@@ -21,20 +21,36 @@ arm-vita-eabi-gcc $CF -Wall -c "$REPO/tools/vita_run/main.c" -o "$W/main.o"
 arm-vita-eabi-gcc $CF -Wall -I "$REPO/tools/vita_run" -c "$REPO/work/vita_com/com_tables.c" -o "$W/com_tables.o"
 arm-vita-eabi-gcc $CF -O2 -w -c "$REPO/tools/third_party/stb_vorbis.c" -o "$W/stb_vorbis.o"
 IMPS="$W/com_tables.o $W/stb_vorbis.o"
-for f in "$REPO"/tools/vita_run/com.c "$REPO"/tools/vita_run/pool.c "$REPO"/tools/vita_run/trace.c "$REPO"/tools/vita_run/prof.c "$REPO"/tools/vita_run/gfx.c "$REPO"/tools/vita_run/gfxq.c "$REPO"/tools/vita_run/{port_opts,datos,audio,cerrojos,letras_sys}.c "$REPO"/tools/comun/*.c "$REPO"/tools/vita_run/imports_*.c; do
+CF="$CF -O2 -DVC_FUERA"
+for f in "$REPO"/tools/vita_run/banco.c "$REPO"/tools/vita_run/com.c "$REPO"/tools/vita_run/pool.c "$REPO"/tools/vita_run/trace.c "$REPO"/tools/vita_run/prof.c "$REPO"/tools/vita_run/gfx.c "$REPO"/tools/vita_run/gfxq.c "$REPO"/tools/vita_run/{port_opts,datos,audio,cerrojos,letras_sys}.c "$REPO"/tools/comun/*.c "$REPO"/tools/vita_run/imports_*.c; do
   b=$(basename "$f" .c); arm-vita-eabi-gcc $CF -Wall -I "$REPO/tools/vita_run" -c "$f" -o "$W/$b.o"; IMPS="$IMPS $W/$b.o"
 done
 ls "$C"/*.c | sed "s#^$C/#$O/#; s#\.c\$#.o#" > "$W/objs.txt"
 n=$(wc -l < "$W/objs.txt"); m=$(xargs ls 2>/dev/null < "$W/objs.txt" | wc -l)
 [ "$n" = "$m" ] || { echo "faltan .o: $m de $n (tools/build_all.sh sin terminar?)"; exit 1; }
-bash "$REPO/tools/calientes.sh"
-bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc -O2 -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990 2a2ab10 2a2ab20 2b23800 2978f80 2979f90 2be2bdb
-arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget -o "$W/fae_run.elf" "$W/main.o" $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
+# guiones aligerados (tools/aligera.py), mirando el tamano (cache de instrucciones de 32 KiB); solo se compila lo que cambia
+export AO="-Os -DVC_FUERA"
+AL=$RV/alig; python3 "$REPO/tools/aligera.py" "$C" "$REPO/work/gmltable.json" "$REPO/tools/aligerar.txt" "$AL" > "$W/alig.txt"
+export AL C REPO
+acomp() { [ "$AL/$1.o" -nt "$AL/$1.c" ] && [ "$AL/$1.o" -nt "$REPO/tools/comun/varcache.h" ] && [ "$AL/$1.o" -nt "$REPO/tools/x86rt.h" ] || {
+  arm-vita-eabi-gcc $AO -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I "$REPO/tools" -I "$C" -c "$AL/$1.c" -o "$AL/$1.o.tmp" && mv "$AL/$1.o.tmp" "$AL/$1.o"; }; }
+export -f acomp
+xargs -P 7 -I{} bash -c 'acomp {}' < "$W/alig.txt"
+awk -v A="$AL" 'NR==FNR{a[$1]=1;next}{b=$0;sub(/.*\//,"",b);sub(/\.o$/,"",b);print (b in a)?A"/"b".o":$0}' "$W/alig.txt" "$W/objs.txt" > "$W/objs2.txt" && mv "$W/objs2.txt" "$W/objs.txt"
+ALIG=$AL bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc $AO -mcpu=cortex-a9 -mthumb -mfpu=neon -mfloat-abi=hard -fno-strict-aliasing -w -I $REPO/tools" "$C" "$W/objs.txt" "$W/over" 2aaa040 2ab7420 2b02030 2b25fb0 29b67f0 29b3990 2a2ab10 2a2ab20 2b23800 2978f80 2979f90 2be2bdb 4032e0 29afee0 29732f0 2979200 2993e00 401070 401570 403700 4091c0 409070 2998c70 2997110 2996150 29c1ac0 29980f0 4011d0 29968d0 297a090 297b7d0 29d20b0 29d2240 29d24a0 29d23d0 2c0fade 2bfa5ea 2bef024 2c0366f 2c10040 2ab0490 42b480 4093e0 4033a0 409300 409370 42b3e0 403410 29b57a0 2998db0 29c1a40 29c1cc0 253d440 2507c30 27b9650 265ad40 2695610 2652940 2ab5e60 2a86e80 2ab6eb0 2bdf6e0 2be0030 287d8a0
+enlaza() {
+arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget -o "$W/fae_run.elf" "$W/main.o" $HUECO $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
     -lvitaGL -lz -lSceAudio_stub -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lScePvf_stub \
     -lSceLibKernel_stub -lSceKernelThreadMgr_stub -lSceSysmem_stub -lSceIofilemgr_stub -lstdc++ -lm 2>&1 | grep -v "^$" | head -20
+}
+# vita-elf-create aborta cuando el codigo acaba justo antes de una pagina y no le cabe su tabla: se enlaza otra vez con un hueco
+for h in 0 8192 16384 24576; do
+  HUECO=; [ $h = 0 ] || { echo "const char vr_hueco[$h] __attribute__((used, section(\".text.hueco\"))) = {1};" > "$W/hueco.c"; arm-vita-eabi-gcc -c "$W/hueco.c" -o "$W/hueco.o" -w; HUECO="$W/hueco.o"; echo "== hueco de $h"; }
+  enlaza; rm -f "$W/fae_run.velf"; vita-elf-create "$W/fae_run.elf" "$W/fae_run.velf" > "$W/velf.log" && break
+done
+[ -f "$W/fae_run.velf" ] || exit 1
 arm-vita-eabi-size "$W/fae_run.elf" | tail -1
-vita-elf-create "$W/fae_run.elf" "$W/fae_run.velf" > "$W/velf.log"
 vita-make-fself -c -a 0x2808000000000000 "$W/fae_run.velf" "$W/eboot.bin"
 vita-mksfoex -s APP_VER=${APP_VER:-01.01} -s TITLE_ID=FAETRUN01 -d ATTRIBUTE2=12 "Fae Tactics" "$W/param.sfo"
 LA=(); L="$REPO/work/livearea"  # imagenes del usuario (livearea.py); sin ellas, las de vitasdk

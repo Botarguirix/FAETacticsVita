@@ -14,8 +14,9 @@ from dispatch import pe_imports  # noqa: E402
 OVERRIDE = {"KERNEL32_GetModuleFileNameW", "KERNEL32_GetModuleFileNameA", "KERNEL32_GetProcAddress", "KERNEL32_WriteFile",
             "USER32_GetKeyState", "USER32_GetAsyncKeyState", "KERNEL32_LoadLibraryW", "KERNEL32_CreateFileW", "KERNEL32_ReadFile",
             "KERNEL32_SetFilePointerEx", "KERNEL32_GetFileSizeEx", "KERNEL32_CloseHandle",
+            "KERNEL32_QueryPerformanceCounter", "KERNEL32_QueryPerformanceFrequency", "KERNEL32_GetTickCount", "KERNEL32_Sleep", "KERNEL32_SetWaitableTimer",
             "KERNEL32_HeapAlloc", "KERNEL32_HeapFree", "KERNEL32_HeapSize", "KERNEL32_HeapReAlloc",
-            "d3d11_D3D11CreateDevice", "SHELL32_SHGetFolderPathW"}  # en h2.c y h2_files.c
+            "d3d11_D3D11CreateDevice", "SHELL32_SHGetFolderPathW"}  # en h2.c, h2_present.c y h2_files.c
 
 
 def main():

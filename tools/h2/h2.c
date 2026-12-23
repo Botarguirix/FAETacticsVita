@@ -216,6 +216,8 @@ static DWORD WINAPI pad_state(DWORD i, uint8_t *o) {
         int at = 0, d = 6, x = 0, y = 0; unsigned b = 0; sscanf(e, "%d:%x:%d:%d:%d", &at, &b, &d, &x, &y);
         if (f >= at && f < at + d) { uint16_t w; memcpy(&w, o + 4, 2); w |= b & 0xFFFF; memcpy(o + 4, &w, 2); if (b >> 16) o[7] = 255; int16_t s[2] = {(int16_t)x, (int16_t)y}; if (x || y) memcpy(o + 8, s, 4); }
     }
+    { extern volatile uint32_t at_mando; at_mando = o[4] | o[5] << 8 | o[6] << 16 | (uint32_t)o[7] << 24;
+      extern volatile uint32_t at_palanca; int16_t s[4]; memcpy(s, o + 8, 8); uint32_t q = 0; for (int k = 0; k < 4; k++) { const int m = k < 2 ? 4000 : 9000; if (s[k] > m || s[k] < -m) q = 1; }  /* la derecha puede estar gastada y no volver al centro */ at_palanca = q; }
     return 0;
 }
 static DWORD WINAPI pad_set(DWORD i, void *v) { (void)v; return i ? 1167 : 0; }

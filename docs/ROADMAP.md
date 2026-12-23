@@ -76,5 +76,31 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ✅ Primera optimización, medida en una Vita (22-12): introducción de 16-17 a 17-18 pasos y 9 dibujos por segundo; lógica de ~111 a ~101 ms (un 9 % menos; en la carga, ~12 %). Búsqueda de variables y división en C (`tools/comun/variables.c`, 649 millones de respuestas iguales en el PC) y lo más caro con `-O2` (`tools/calientes.txt`).
 - ✅ El primer combate arranca y se ve bien en la consola. ⬜ **Muy lento**: 7-10 pasos y 4-5 dibujos por segundo, `[CPU-bound]`, 185-240 ms de lógica (`terrain_Step_0` 75 ms y `terrain_Step_1` 57 ms por fotograma). Hace falta otro enfoque: reescribir en C los bucles del terreno o no ejecutarlos para las losetas quietas.
 - Para cerrar los avisos del combate hay que mantener ✕ unos 9 s (con 0,5 s el juego, tan lento, no lo recoge).
+- 🖥️ Análisis (22-12): `terrain` es **un solo objeto** que recorre todas las losetas cada paso. En el PC, terrain Step 0/1/2 + unidades + control cuestan ~6 ms por paso en combate (2,1 / 1,5 / 0,3 / 1,3 / 0,8); en la Vita, ~190 ms. El código ARM generado es razonable (`ldr`/`str` sueltos, registros en variables) y la memoria es con caché: la diferencia es la consola. Para 50-60 fps en combate haría falta ~12 veces menos, es decir, reescribir en C la lógica del terreno y las unidades (saltando lo que no cambia).
+- 🖥️ Recuento de líneas (primer combate, 88 losetas): cada paso ejecuta unas 7.700 líneas en `terrain_Step_0`, 8.800 en `Step_1` (líneas 257-258: 88×11) y 2.200 en `Step_2`: no hay un bucle único que reescribir, es un trabajo repartido por loseta. Aunque el terreno entero costara cero quedarían ~55 ms en la Vita (unidades 18, control 15, dibujo 23 o más): como mucho ~3 veces más rápido, no las 12 que hacen falta.
+- 🖥️ Reescritura, primer trozo (sin medir en la Vita): leer de una lista y comparar dos números, en C (`tools/comun/variables.c`); 2.183 millones de respuestas iguales a las del motor en el PC y el combate se ve bien en el emulador. Siguiente: escribir en una lista (`f_2997110`), convertir a número (`f_2998c70`) y liberar (`f_401070`/`f_401570`).
 - ⬜ Sin probar: opción BOTONES = XBOX, atajo SELECT + L + R (las pulsaciones de L y R del agente no llegan al juego), panel trasero, sonido escuchado.
 - Camino sin manos: VitaShell por el agente (instalar), su FTP (datos, `opciones.txt`, `eboot.bin`). `fs upload` de `data.win` se rechaza al verificar.
+
+## Combate en la Vita .74 (23-12, 444/222 MHz, primer combate, turno del jugador en reposo)
+| Version | ms por paso | Pasos por segundo | Que cambia |
+|---|---|---|---|
+| v16 | 55 | 18 | sin calma activa |
+| v18 | 47,5 | 21 | modo calma; el freno pasa a ser la GPU |
+| v25 | 43 | 23-24 | sombreado de casillas, agua y objetos en version corta |
+| v26 | 35,6 | 28 | el control general tambien se calma |
+| v29 | 36,7 | 27-29 | textos en C (`texto.c`) y casillas pintadas de delante a atras |
+| v30 | 28,8 | 34 | `memcpy`/`memset` del juego nativos y menos avisos entre hilos (ojo: medido en otra pantalla, «Confirm Action») |
+| v31 | 31,9 | 32 | `terrain Step_1` tambien se calma: logica de 16,9 a 7,7 ms, pero el dibujo sube de 14,1 a 19,4 ms |
+
+- ✅ **Modo calma** (`tools/comun/calma.c`): aprende que cambia cada evento de terreno, unidades y control; si se repite, aplica solo eso y corre entero cada 4-8 pasos. Se aparta con botones, palancas, tactil y durante la carga. En la v26: logica 15,6 ms, dibujo 13,4, motor 4,6 `[CPU-bound]`. Se apaga con `at_calma` (en el PC, `H2_CALMA=0`).
+- 🖥️ En el PC, con y sin calma, los turnos siguen el mismo orden hasta la ronda 3; las animaciones van a otro momento y algun paso llega unos instantes mas tarde. ⬜ Ataques, muertes y final de combate con calma. ⬜ Velocidad mientras se mueve el cursor o hay ataques (la calma se aparta: sera menor).
+- ✅ **GPU**: `shader_tile_body` gastaba 30 de los 48 ms. Version corta (`tools/comun/sombras.h`): 25,6 ms. 🖥️ `tools/h2/sombras.py`: 18 millones de pixeles, diferencia maxima 1 de 255. `GPU_BANCO` en `gfx.c` mide que dibujo cuesta.
+- La .74 tiene la palanca derecha gastada (91 en vez de 128 en reposo): margen mayor en esa palanca.
+- `vita-elf-create` aborta con ciertos tamanos: `build.sh` enlaza otra vez con un hueco.
+- ✅ Textos nativos (`tools/comun/texto.c`), pintado del terreno de delante a atras (`grupo()` en `gfxq.c`) y copias de memoria nativas: imagen correcta en capturas de la consola (v29-v31). 🖥️ En el PC: 1,1 millones de letras y 28,5 millones de copias comparadas con las originales, ninguna distinta.
+- ✅ Terreno en calma (v31). 🖥️ En el PC se salta el 73 % de los `Step_1` (antes 12 %) y los turnos y posiciones de la partida de prueba salen iguales; solo cambia la fase de las animaciones. Corregido de paso: una casilla con una unidad quieta podia quedar un instante como vacia.
+- ⬜ **Lo siguiente**: `draw_all_terrain` pasa de 2,2 (v29) a 9 ms (v31): parece que ahora se repinta el terreno entero en cada fotograma. Falta saber que variable lo pide.
+- ⬜ Paneles (`general_control_Draw_64`) un fotograma si y otro no, repitiendo las ordenes graficas grabadas (`atajos.c`, `vr_repite` en `gfxq.c`). **Apagado** (bit 0x40 de `at_calma`): sin probar en la Vita.
+- 🖥️ Herramientas: `H2_RELOJ=1` (reloj simulado en el PC: menus unas 4 veces mas rapidos y partidas repetibles) y `PC_MUESTRAS` + `tools/vita_run/pc.py` (reparto del tiempo por funcion en la consola; quitar al acabar).
+- ⬜ Para 60 faltan unos 15 ms por paso (31,9 -> 16,7). La GPU no se ha vuelto a medir desde el pintado de delante a atras.
