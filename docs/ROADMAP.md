@@ -91,7 +91,8 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 | v26 | 35,6 | 28 | el control general tambien se calma |
 | v29 | 36,7 | 27-29 | textos en C (`texto.c`) y casillas pintadas de delante a atras |
 | v30 | 28,8 | 34 | `memcpy`/`memset` del juego nativos y menos avisos entre hilos (ojo: medido en otra pantalla, «Confirm Action») |
-| v31 | 31,9 | 32 | `terrain Step_1` tambien se calma: logica de 16,9 a 7,7 ms, pero el dibujo sube de 14,1 a 19,4 ms |
+| v31 | 31,9 | 32 | `terrain Step_1` tambien se calma: logica 7,7 ms, dibujo 19,4, motor 2,9 |
+| v33 | 28,0 | 38 | paneles un fotograma si y otro no (medido en «Confirm Action»; en esa misma pantalla la v30 daba 28,8) |
 
 - ✅ **Modo calma** (`tools/comun/calma.c`): aprende que cambia cada evento de terreno, unidades y control; si se repite, aplica solo eso y corre entero cada 4-8 pasos. Se aparta con botones, palancas, tactil y durante la carga. En la v26: logica 15,6 ms, dibujo 13,4, motor 4,6 `[CPU-bound]`. Se apaga con `at_calma` (en el PC, `H2_CALMA=0`).
 - 🖥️ En el PC, con y sin calma, los turnos siguen el mismo orden hasta la ronda 3; las animaciones van a otro momento y algun paso llega unos instantes mas tarde. ⬜ Ataques, muertes y final de combate con calma. ⬜ Velocidad mientras se mueve el cursor o hay ataques (la calma se aparta: sera menor).
@@ -100,7 +101,7 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - `vita-elf-create` aborta con ciertos tamanos: `build.sh` enlaza otra vez con un hueco.
 - ✅ Textos nativos (`tools/comun/texto.c`), pintado del terreno de delante a atras (`grupo()` en `gfxq.c`) y copias de memoria nativas: imagen correcta en capturas de la consola (v29-v31). 🖥️ En el PC: 1,1 millones de letras y 28,5 millones de copias comparadas con las originales, ninguna distinta.
 - ✅ Terreno en calma (v31). 🖥️ En el PC se salta el 73 % de los `Step_1` (antes 12 %) y los turnos y posiciones de la partida de prueba salen iguales; solo cambia la fase de las animaciones. Corregido de paso: una casilla con una unidad quieta podia quedar un instante como vacia.
-- ⬜ **Lo siguiente**: `draw_all_terrain` pasa de 2,2 (v29) a 9 ms (v31): parece que ahora se repinta el terreno entero en cada fotograma. Falta saber que variable lo pide.
-- ⬜ Paneles (`general_control_Draw_64`) un fotograma si y otro no, repitiendo las ordenes graficas grabadas (`atajos.c`, `vr_repite` en `gfxq.c`). **Apagado** (bit 0x40 de `at_calma`): sin probar en la Vita.
+- ⬜ **Lo siguiente**: `draw_all_terrain`, 9 ms por fotograma (`shader_set` y envio por casilla). Las cifras por guion de la v28 y v29 (2,2 ms) no valen: se pintaban las mismas casillas (52 + 71), asi que lo mas probable es que el muestreo se saltara ese rato mientras el hilo de dibujo despertaba en cada orden. Tampoco vale, por lo mismo, el reparto logica/dibujo de esas versiones; el total por fotograma si.
+- ✅ Paneles (`general_control_Draw_64`) un fotograma si y otro no, repitiendo las ordenes graficas grabadas (`atajos.c`, `vr_repite` en `gfxq.c`): se ven bien en 4 capturas de la consola (v33). Bit 0x40 de `at_calma`. ⬜ Con el cursor en movimiento, ataques y otros menus.
 - 🖥️ Herramientas: `H2_RELOJ=1` (reloj simulado en el PC: menus unas 4 veces mas rapidos y partidas repetibles) y `PC_MUESTRAS` + `tools/vita_run/pc.py` (reparto del tiempo por funcion en la consola; quitar al acabar).
-- ⬜ Para 60 faltan unos 15 ms por paso (31,9 -> 16,7). La GPU no se ha vuelto a medir desde el pintado de delante a atras.
+- ⬜ Para 60 faltan unos 11 ms por paso (28,0 -> 16,7): sobre todo `combat_draw_control_Draw_0`, 12,4 ms, de los que 9,1 son `draw_all_terrain`. La GPU no se ha vuelto a medir desde el pintado de delante a atras.

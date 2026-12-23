@@ -106,7 +106,7 @@ void vr_graba(int si), vr_repite(void); int vr_grabado(void);
 long h2_frame(void);
 static void vr_graba(int si) { (void)si; }
 static void vr_repite(void) { }
-static int vr_grabado(void) { return h2_frame() % 300 > 1; }
+static int vr_grabado(void) { return (h2_frame() + 3) % 300 > 6; }
 #endif
 uint32_t pn_rep; extern volatile int at_calma;
 /* color, opacidad, letra y alineacion quedan puestos al acabar: al repetir tambien */

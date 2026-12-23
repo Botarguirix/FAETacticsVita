@@ -20,7 +20,7 @@ extern volatile uint32_t at_paso, at_mando;
 #else
 #define CULPA(x) (void)0
 #endif
-volatile int at_calma = 0x3f;                            /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles; apagado: sin probar en la Vita) */
+volatile int at_calma = 0x7f;                            /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles; apagado: sin probar en la Vita) */
 uint32_t ca_crudo;                                       /* las cuatro palancas tal cual (Vita), para el registro */
 volatile uint32_t at_palanca;                            /* no 0: palanca movida o dedo en la pantalla */
 uint32_t ca_saltados, ca_enteros, ca_ligeros, ca_ev[7][2], ca_motivo[8];          /* motivo: 0 nueva, 1 aprendiendo, 2 novedad de fuera, 3 botones, 4 le toca, 5 con efectos, 6 contador, 7 se sale de lo visto */
@@ -276,10 +276,11 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
         sitio t = toc[i]; uint32_t k = 0; int igual = 0;
         if (t.v == DEGM) { if (!gm_lee(&t, &t.y)) { mas = "variable de GameMaker que no es un numero"; continue; } if (t.x == t.y) continue; }
         else {
-            const uint32_t k0 = (uint32_t)t.y; k = KIND(t.p); if (!vale(&t)) { if (ev >= 3) mas = "lista rehecha"; continue; }
+            const uint32_t k0 = (uint32_t)t.y; k = KIND(t.p); if (!vale(&t)) { if (ev >= 3 && ev != 6) mas = "lista rehecha"; continue; }
             /* una unidad que pone en su casilla lo que ya habia: hay que repetirlo, porque el terreno lo va gastando (cuenta de
                "ocupada" y quien esta encima) y, si no, la casilla se quedaria vacia con la unidad encima */
             t.y = huella(t.p); if (t.x == t.y && k == k0) { if (k || !t.v || (ev != 3 && ev != 4)) continue; igual = 1; }
+            if (ev == 6 && t.v && k <= 1u && k0 <= 1u && (k || k0)) continue;  /* textos de los menus: los paneles se rehacen uno de cada dos fotogramas */
             if (k || k0) { mas = "texto o lista de otro", CULPA(t.v ? t.v : t.p); continue; }
         }
         const sitio *q = de[i] ? &e->x[de[i] - 1u] : NULL; if (q) usado[de[i] - 1u] = 1;
