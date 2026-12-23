@@ -45,7 +45,7 @@ static const struct { const char *m; int sp; } BYNAME[] = {  /* metodos que dibu
     {"RSSetState", SP_RASTER}, {"RSSetViewports", SP_VIEWPORT}, {"RSSetScissorRects", SP_SCISSOR}, {"Draw", SP_DRAW}, {"ResizeBuffers", SP_RESIZE}};
 /* lo que hay puesto en el contexto */
 static struct { uint32_t vb, stride, off, layout, vs, ps, vcb[2], pcb; } cx;
-static uint8_t *slot_special;
+static uint8_t *slot_special, *clase_if;  /* clase_if: 1 se libera al soltarlo, 2 vista, 4 buffer, 8 textura 2D (sin comparar nombres en cada llamada) */
 
 static int iface_by_name(const char *n) { for (int i = 0; i < com_niface; i++) if (!strcmp(com_ifaces[i].name, n)) return i; return -1; }
 static int iface_by_iid(uint32_t g) {
@@ -81,6 +81,11 @@ static void com_init(void) {
     slot_iface = calloc((size_t)com_nslot, sizeof *slot_iface);
     slot_logged = calloc((size_t)com_nslot, 1);
     slot_special = calloc((size_t)com_nslot, 1);
+    clase_if = calloc((size_t)com_niface, 1);
+    for (int i = 0; i < com_niface; i++) {
+        const char *n = com_ifaces[i].name; const int v = strstr(n, "View") != NULL;
+        clase_if[i] = (uint8_t)((strstr(n, "State") || v || !strcmp(n, "ID3D11Texture2D") || !strcmp(n, "ID3D11Buffer") ? 1 : 0) | (v ? 2 : 0) | (strstr(n, "Buffer") ? 4 : 0) | (strstr(n, "2D") ? 8 : 0));
+    }
     for (int i = 0; i < com_niface; i++) {
         const com_iface *f = &com_ifaces[i];
         vtbls[i] = malloc(4u * (size_t)f->n);
@@ -102,12 +107,9 @@ static comobj *OBJ(uint32_t a) { return (comobj *)P(a); }
 /* objetos que el juego crea y suelta sin parar (estados, vistas, superficies): se liberan al llegar a 0.
    Una vista cuenta como referencia a su recurso. */
 static void obj_release(uint32_t a);
-static int freeable(const comobj *o) {
-    const char *n = com_ifaces[o->iface].name;
-    return strstr(n, "State") || strstr(n, "View") || !strcmp(n, "ID3D11Texture2D") || !strcmp(n, "ID3D11Buffer");
-}
+static int freeable(const comobj *o) { return clase_if[o->iface] & 1; }
 static void obj_destroy(uint32_t a) {
-    comobj *o = OBJ(a); uint32_t res = strstr(com_ifaces[o->iface].name, "View") ? o->parent : 0;
+    comobj *o = OBJ(a); uint32_t res = clase_if[o->iface] & 2 ? o->parent : 0;
     if (o->tx) vr_gfx_tex_free(o->tx);
     if (o->map) vr_heap_free(W32(o->map));
     if (cx.vb == a) cx.vb = 0;
@@ -194,8 +196,8 @@ static uint64_t com_call2(uint32_t slot, uint32_t esp) {
         comobj *res = OBJ(ARG(1)); uint32_t out = ARG(5);
         const char *rn = com_ifaces[res->iface].name;
         uint32_t row, size;
-        if (strstr(rn, "Buffer")) { row = LD32(W32(res->desc)); size = row; }
-        else { uint32_t w = LD32(W32(res->desc)), h = LD32(W32(res->desc) + 4), f = LD32(W32(res->desc) + (strstr(rn, "2D") ? 16 : 12));
+        if (clase_if[res->iface] & 4) { row = LD32(W32(res->desc)); size = row; }
+        else { uint32_t w = LD32(W32(res->desc)), h = LD32(W32(res->desc) + 4), f = LD32(W32(res->desc) + (clase_if[res->iface] & 8 ? 16 : 12));
                row = (w ? w : 1) * bpp_of(f); size = row * (h ? h : 1); }
         if (!size) size = row = 4096;
         if (res->map_size < size) {  /* del heap ampliable del juego, no de newlib (lo comparte vitaGL) */
@@ -287,7 +289,7 @@ static uint64_t com_call2(uint32_t slot, uint32_t esp) {
         if (q->tx) {
             if (b) vr_gfx_tex_upload(q->tx, LD32(b), LD32(b + 4), LD32(b + 12) - LD32(b), LD32(b + 16) - LD32(b + 4), P(ARG(4)), ARG(5));
             else vr_gfx_tex_upload(q->tx, 0, 0, LD32(d), LD32(d + 4), P(ARG(4)), ARG(5));
-        } else if (strstr(com_ifaces[q->iface].name, "Buffer")) {
+        } else if (clase_if[q->iface] & 4) {
             uint32_t n = LD32(d);
             if (!q->map) { uint32_t a = vr_heap_alloc(n, 1); if (a) { q->map = P(a); q->map_size = n; } }
             if (q->map) memcpy(q->map, P(ARG(4)), n);

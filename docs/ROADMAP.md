@@ -9,12 +9,14 @@
 | 2. Archivos originales de Steam, sin convertir en el PC | ✅ la Vita prepara las texturas sola, una vez |
 | 3. Arranca en la Vita: título, menús, MODS, botones, letras | ✅ |
 | 4. Primer combate en la Vita | ✅ se ve; ⬜ terminarlo |
-| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ⬜ con el cursor en el mapa, 46-53 |
-| 6. 60 fps moviendo el cursor | ⬜ 35-41 (v39, 23-27 ms; un tramo de 39 ms) |
+| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ⬜ con el cursor quieto en el mapa, 51-54 (v40, 19,2 ms) |
+| 6. 60 fps moviendo el cursor | ⬜ 35-41 con pulsaciones sueltas (v39); ~26 con una cada 0,33 s (v40, 38 ms) |
 | 7. Ataques, enemigos, muertes y final de combate | ⬜ sin medir |
 | 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
 
 **Corregido en la v39 (estaba desde la v29)**: al mover el cursor, alguna casilla salia con la mitad de abajo negra, solo en la Vita. Cada casilla es un dibujo con dos piezas encimadas (pared y tapa) y `grupo()` les daba la misma profundidad; ahora cada pieza lleva la suya (`zk`). ✅ 6 capturas sin fallo en las mismas casillas.
+
+**Corregido en la v40 (visto en el PC con la calma de la v39; seguramente estaba desde que existe la calma del terreno)**: con la calma, al moverse una unidad desaparecían una o dos casillas a su lado. `terrain Step_0` rellena sin ordenar la lista de dibujo y otro objeto la ordena; lo que por casualidad ya estaba en su sitio no se repetía. En el PC: 69 fotogramas de una partida con cursor, movimientos y acciones, 0 con la lista distinta. ✅ En la consola, casillas completas en las capturas de la v40; ⬜ falta repetir alli el caso exacto (una unidad moviendose).
 
 Las secciones 1 a 5 son de antes de la primera prueba en consola; lo visto en la Vita está en las del final.
 
@@ -127,3 +129,12 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - v36 en la consola: las animaciones del mapa y de los paneles se refrescan unas 20 veces por segundo en reposo.
 - ⬜ Moviendo el cursor: v36 23,5-27,5 ms; v39 23,1-27,5 ms (35-41 pasos por segundo) y un tramo de 39 ms. Al tocar botones el modo calma se aparta y todo corre entero. Es lo siguiente: logica 10-12, dibujo 9-10.
 - ⬜ Sin medir: enemigos moviendose, ataques, muertes, final de combate.
+- ✅ **v40, medida en la .79** (23-12, 444/222 MHz, FPS en «60»). Pensada para el cursor, **pero no lo mejora**:
+  - Con botones, paneles y mundo se rehacen por turnos en vez de los dos en cada fotograma; tras la pulsación la calma se recupera en una pasada si no hay nada nuevo; al soltar la cruceta solo hay dos pasos enteros. Bit 0x100 de `at_calma` (en `prueba.txt`: `511 1 1 3` con ello, `255 1 1 3` sin ello).
+  - Orden de enlace: guiones calientes, capa nativa y motor juntos (el programa tiene 78 MB de código y muchas de esas llamadas daban un salto intermedio).
+  - La capa de Direct3D ya no compara nombres de interfaz en cada llamada.
+  - Cursor quieto en el mapa: 19,1-19,3 ms, 51-54 pasos por segundo `[CPU-bound]` (v39: 19,6 ms, en otra partida). Logica 7,6, dibujo 6,5.
+  - Cursor moviendose una casilla cada 0,33 s, misma version: con el bit 0x100, 38,0-38,6 ms; sin el, 35,4-39,4 ms. Los dos tuvieron un primer tramo de 53 ms. Logica ~20, dibujo ~11.
+  - Es decir, el bit 0x100 no ayuda (si acaso, estorba): sin el corren unos 740 eventos enteros grabados o ligeros por tramo y con el unos 1.200, y grabar cuesta mas que correr sin mirar. Queda puesto en la v40; se apaga con `255 1 1 3` en `prueba.txt`.
+  - Memoria al arrancar: a vitaGL le quedan libres 6,4 MiB de los 112 de VRAM. RAM: newlib 47 MiB y heap del juego 13,5 MiB; ⬜ total sin sumar.
+- ⬜ **Lo siguiente**: apagar 0x100 o hacer que no grabe con botones, y bajar lo que cuesta un paso entero (terreno, unidades y control: ~20 ms de logica al mover el cursor). Con el cursor quieto faltan ~2,5 ms para 60.

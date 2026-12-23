@@ -1,5 +1,6 @@
 /* Arnes: que variables cambia el terreno en sus tres Step y cuales vuelve a dejar otro como estaban antes del paso siguiente
    (H2_DIF=1, con H2_ATAJOS=0). Mira las variables recordadas en vc: las que han usado los guiones. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
@@ -19,6 +20,23 @@ static const char *nombre(uint32_t id) {
     }
     static int una; if (una++ < 2) for (uint32_t p = D(0x2c1e000u), q = 0; p < D(0x31e0000u) && q < 6; p += 4) if (LD32(p) == id) { q++; h2_log("dif: %x en %x: %x %x %x [] %x %x %x\n", id, p - g_delta, LD32(p - 12) - g_delta, LD32(p - 8) - g_delta, LD32(p - 4) - g_delta, LD32(p + 4) - g_delta, LD32(p + 8) - g_delta, LD32(p + 12) - g_delta); }
     return "?";
+}
+/* H2_VUELCA=fotograma[,fotograma...]: todos los numeros de todos los objetos (sueltos y en listas) en vuelca_<fotograma>.txt, para comparar dos partidas */
+static void vuelca_uno(FILE *f, uint32_t ob, uint32_t cual, uint32_t o) {
+    const uint32_t m = LD32(o + 0x2cu); if (!m) return;
+    for (uint32_t i = 0; i < LD32(m); i++) { const uint32_t el = LD32(m + 0x10u) + i * 12u; if (!LD32(el + 8u)) continue; const uint32_t v = LD32(el), id = LD32(el + 4u); if (!v) continue;
+        if (VC_KIND(v) == 0u) fprintf(f, "%u.%u.%x - - %g\n", (unsigned)ob, (unsigned)cual, (unsigned)id, LDD(v));
+        else if (VC_KIND(v) == 2u && LD32(v)) { const uint32_t a = LD32(v); for (uint32_t r = 0; r < LD32(a + 0x10u); r++) { const uint32_t q = LD32(a + 4u) + r * 8u, l = LD32(q + 4u); for (uint32_t c = 0; l && c < LD32(q); c++) if (VC_KIND(l + c * 16u) == 0u) fprintf(f, "%u.%u.%x %u %u %g\n", (unsigned)ob, (unsigned)cual, (unsigned)id, (unsigned)r, (unsigned)c, LDD(l + c * 16u)); } } }
+}
+static void vuelca(void) {
+    long h2_frame(void); const uint32_t fo_ = (uint32_t)h2_frame(); const char *e = getenv("H2_VUELCA"), *sal = getenv("H2_SALIDA"); int si = 0;
+    for (; e && *e; e = strchr(e, ',') ? strchr(e, ',') + 1 : "") if ((uint32_t)atoi(e) == fo_) si = 1;
+    if (!si || !sal) return;  /* H2_SALIDA hace falta: el arnes corre en la carpeta de Steam y ahi no se escribe nunca */
+    char n[400]; snprintf(n, sizeof n, "%s/vuelca_%u.txt", sal, (unsigned)fo_); FILE *f = fopen(n, "w"); if (!f) return;
+    const uint32_t t = LD32(D(0x2f900b4u));
+    for (uint32_t b = 0; b <= LD32(t + 4u); b++) for (uint32_t x = LD32(LD32(t) + b * 8u); x; x = LD32(x + 4u)) { const uint32_t ob = LD32(x + 0xcu); uint32_t cual = 0;
+        for (uint32_t k = ob ? LD32(ob + 0x44u) : 0u; k; k = LD32(k)) { const uint32_t o = LD32(k + 8u); if (!o) break; vuelca_uno(f, LD32(x + 8u), cual++, o); } }
+    fclose(f);
 }
 void dif_antes(uint32_t terreno) {
     if (on < 0) on = atoi(getenv("H2_DIF") ? getenv("H2_DIF") : "0");
@@ -74,7 +92,7 @@ void dif_evento(int ev, uint32_t self, int fin) {
         ev3[j].cambia++; ev3[j].k = q[i].k; ev3[j].d0 = *(double *)&p[i].v; ev3[j].d1 = *(double *)&q[i].v; ev3[j].ult = q[i].v; ev3[j].vis = 1; (void)self;
     }
 }
-void dif_despues(void) { if (on == 1) foto(b); }
+void dif_despues(void) { vuelca();  /* lo que vera el dibujo */ if (on == 1) foto(b); }
 /* Lineas de GML por paso (work/h2/lineas: "guion:hueco ...", al construir): veces y tiempo de cada una entre dos pasos (H2_LN=desde:hasta) */
 static struct { uint32_t n; uint64_t t; } ln[4][12000]; static uint64_t ln_t; static int ln_g = -1, ln_l, ln_on;
 void ln_pasa(int g, unsigned l) {
