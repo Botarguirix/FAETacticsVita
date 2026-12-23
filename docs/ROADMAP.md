@@ -10,7 +10,7 @@
 | 3. Arranca en la Vita: título, menús, MODS, botones, letras | ✅ |
 | 4. Primer combate en la Vita | ✅ se ve; ⬜ terminarlo |
 | 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ⬜ con el cursor quieto en el mapa, 51-54 (v40, 19,2 ms) |
-| 6. 60 fps moviendo el cursor | ⬜ 35-41 con pulsaciones sueltas (v39); ~26 con una cada 0,33 s (v40, 38 ms) |
+| 6. 60 fps moviendo el cursor | ⬜ 35-41 con pulsaciones sueltas (v39); 22-26 con una cada 0,33 s (v41, 38-45 ms) |
 | 7. Ataques, enemigos, muertes y final de combate | ⬜ sin medir |
 | 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
 
@@ -137,4 +137,17 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   - Cursor moviendose una casilla cada 0,33 s, misma version: con el bit 0x100, 38,0-38,6 ms; sin el, 35,4-39,4 ms. Los dos tuvieron un primer tramo de 53 ms. Logica ~20, dibujo ~11.
   - Es decir, el bit 0x100 no ayuda (si acaso, estorba): sin el corren unos 740 eventos enteros grabados o ligeros por tramo y con el unos 1.200, y grabar cuesta mas que correr sin mirar. Queda puesto en la v40; se apaga con `255 1 1 3` en `prueba.txt`.
   - Memoria al arrancar: a vitaGL le quedan libres 6,4 MiB de los 112 de VRAM. RAM: newlib 47 MiB y heap del juego 13,5 MiB; ⬜ total sin sumar.
-- ⬜ **Lo siguiente**: apagar 0x100 o hacer que no grabe con botones, y bajar lo que cuesta un paso entero (terreno, unidades y control: ~20 ms de logica al mover el cursor). Con el cursor quieto faltan ~2,5 ms para 60.
+- ✅ **v41, medida en la .79** (23-12, 444/222 MHz, FPS en «60», mismo punto que la v40). **Tampoco mejora el cursor**:
+  - Prueba: con la cruceta sola, los eventos que no la miran siguen en calma (bit 0x400 unidades, 0x800 `terrain Step_1` y `Step_2`), salvo unidades con la camara en marcha. Cuatro tramos de ~38 s alternos, moviendo el cursor cada 0,33 s:
+
+    | Calma | 1.ª vez | 2.ª vez |
+    |---|---|---|
+    | 3583 (con todo) | 40,6 ms, 24,6 fps | 43,0 ms, 23,3 fps |
+    | 255 (sin nada de la v40 ni la v41) | 37,9 ms, 26,4 fps | 44,8 ms, 22,3 fps |
+
+  - Empate: la misma version varia mas (4 fps) que la diferencia entre las dos. Por eso **0x100, 0x400 y 0x800 quedan apagados de fabrica** (`at_calma = 0xff`); se encienden con `3583 1 1 3` en `prueba.txt`.
+  - Ademas tenia un defecto pequeño, en el PC: en el fotograma en que una pulsacion pone en marcha la camara, las unidades iban un paso por detras (3-5 pixeles). Con 255 no pasa. La lista de dibujo sale igual en los dos casos (93 y 80 fotogramas).
+  - Cursor quieto: 18,9-19,5 ms, 51-53 pasos por segundo, como la v40.
+  - Reparto moviendo el cursor `[CPU-bound]`, ms por fotograma: mundo 9 (de ellos `draw_all_terrain` 7), `terrain Step_0` 6, paneles 5-6, `unit Step_0` 4,5, `terrain Step_1` 4,5, `general_control Step_0` 3. Ninguno manda: hay que abaratar todos.
+  - La v41 final (la de fabrica, 0xff) se instalo y arranca hasta el titulo; las cifras de arriba son de la compilacion de prueba, cambiando la calma con `prueba.txt`.
+- ⬜ **Lo siguiente**: la calma no da mas de si con botones; bajar lo que cuesta un paso entero (~20 ms de logica y ~14 de dibujo). Antes, una medida menos ruidosa: mismos fotogramas y mas tramos. Con el cursor quieto faltan ~2,5 ms para 60.

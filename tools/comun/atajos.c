@@ -126,14 +126,15 @@ static void lapices(int c, uint32_t esp, int pon) {
 }
 static void vacia(uint32_t esp) { uint32_t g[11]; for (int i = 0; i < 11; i++) g[i] = g_r[i]; f_2ab9b30(((esp - 0x100u) & ~15u) - 4u, 0, 0); for (int i = 0; i < 11; i++) g_r[i] = g[i]; }
 /* vista y proyeccion: si la camara se ha movido, lo grabado no vale */
-static uint32_t camara[2][32];
+static uint32_t camara[2][32]; volatile uint32_t at_camara;  /* at_camara: ultimo paso en que se vio moverse */
 static int mira_camara(int c, uint32_t esp, int guarda) {
     const uint32_t v = (esp - 0x200u) & ~63u, sp = v - 64u; uint32_t g[11]; int igual = 1; for (int i = 0; i < 11; i++) g[i] = g_r[i];
     for (uint32_t m = 0; m < 2u; m++) {
         ST32(sp, m); ST32(sp + 4u, v); f_2abb0c0(sp - 4u, 0, 0);
-        for (uint32_t i = 0; i < 16u; i++) { const uint32_t x = LD32(v + i * 4u); if (guarda) camara[c][m * 16u + i] = x; else igual &= camara[c][m * 16u + i] == x; }
+        for (uint32_t i = 0; i < 16u; i++) { const uint32_t x = LD32(v + i * 4u); igual &= camara[c][m * 16u + i] == x; if (guarda) camara[c][m * 16u + i] = x; }
     }
     for (int i = 0; i < 11; i++) g_r[i] = g[i];
+    if (c == 1 && !igual) at_camara = at_paso;
     return igual;
 }
 int pn_lista(int c, uint32_t esp) { return hay_lapiz[c] && vr_grabado(c) && mira_camara(c, esp, 0); }
