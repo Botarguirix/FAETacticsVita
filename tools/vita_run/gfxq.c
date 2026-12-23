@@ -46,7 +46,7 @@ static volatile int idle; static SceUID s_work, s_frame; SceUID vr_gfx_tid = -1;
 
 uint32_t vr_ops[16][2];
 uint32_t vr_q_us[2];  /* microsegundos del hilo: sin trabajo y presentando (espera a la GPU) */
-static uint32_t st_ini[32], st_antes[32]; int vr_gfx_estado(uint32_t *o, int pon);
+static uint32_t st_ini[2][32], st_antes[32]; int vr_gfx_estado(uint32_t *o, int pon);
 static void run(uint32_t op, uint8_t *b) {
     switch (op) {
     case Q_FREE: gx_tex_free(*(gtex **)b); break;
@@ -62,8 +62,8 @@ static void run(uint32_t op, uint8_t *b) {
     case Q_CLEAR: gx_clear(*(gtex **)b, (float *)(b + 4)); break;
     case Q_DRAW: gx_draw((gdraw *)b); break;
     /* paneles grabados: se repiten partiendo del mismo estado que cuando se grabaron, y luego se deja todo como estaba */
-    case Q_GRABA: vr_gfx_estado(st_ini, 0); break;
-    case Q_REPITE: vr_gfx_estado(st_antes, 0); vr_gfx_estado(st_ini, 1); break;
+    case Q_GRABA: vr_gfx_estado(st_ini[*(uint32_t *)b], 0); break;
+    case Q_REPITE: vr_gfx_estado(st_antes, 0); vr_gfx_estado(st_ini[*(uint32_t *)b], 1); break;
     case Q_REPITE_FIN: vr_gfx_estado(st_antes, 1); break;
     case Q_PRESENT: { uint32_t t = sceKernelGetProcessTimeLow(); gx_present(); vr_q_us[1] += sceKernelGetProcessTimeLow() - t; } sceKernelSignalSema(s_frame, 1); break;
     }
@@ -122,25 +122,28 @@ static void *put(uint32_t n) {  /* sitio para una orden con n bytes de datos, si
     if (sz > left) { qh *w = (qh *)(q + head % QSZ); w->op = Q_WRAP; w->size = left; BAR(); head += left; }
     qh *h = (qh *)(q + head % QSZ); h->size = sz; return h + 1;
 }
-enum { GRMAX = 1 << 20 }; static uint8_t *gr; static uint32_t gr_n; static int gr_on, gr_ok;  /* lo grabado: ordenes tal cual, cada una con su sitio en la cola */
+enum { GRMAX = 1 << 20 }; static uint8_t *gr[2]; static uint32_t gr_n[2]; static int gr_on, gr_ok[2];  /* gr_on: 1 + cual */  /* lo grabado: ordenes tal cual, cada una con su sitio en la cola */
 static void end(void *p, uint32_t op) {
     qh *h = (qh *)p - 1; h->op = op;
     if (gr_on) {
-        if (op == Q_FREE || op == Q_UPLOAD || op == Q_PRESENT || gr_n + h->size + 16u > GRMAX) gr_ok = 0;
-        else { uint32_t *c = (uint32_t *)(gr + gr_n); c[0] = W32(h); memcpy(c + 4, h, h->size); gr_n += h->size + 16u; }
-    } else if (op == Q_FREE) gr_ok = 0;
+        const int k = gr_on - 1;
+        if (op == Q_FREE || op == Q_UPLOAD || op == Q_PRESENT || gr_n[k] + h->size + 16u > GRMAX) gr_ok[k] = 0;
+        else { uint32_t *c = (uint32_t *)(gr[k] + gr_n[k]); c[0] = W32(h); memcpy(c + 4, h, h->size); gr_n[k] += h->size + 16u; }
+    }
+    if (op == Q_FREE) gr_ok[0] = gr_ok[1] = 0;
     BAR(); head += h->size;
 }
-void vr_graba(int si) {
-    if (!gr && !(gr = malloc(GRMAX))) return;
-    if (si) { end(put(0), Q_GRABA); gr_n = 0; gr_ok = 1; }
-    gr_on = si;
+static void put_copy(uint32_t op, const void *d, uint32_t n);
+void vr_graba(int k, int si) {
+    if (!gr[k] && !(gr[k] = malloc(GRMAX))) return;
+    if (si) { const uint32_t d = (uint32_t)k; put_copy(Q_GRABA, &d, 4); gr_n[k] = 0; gr_ok[k] = 1; }
+    gr_on = si ? k + 1 : 0;
 }
-int vr_grabado(void) { return gr_ok && !gr_on; }
-void vr_repite(void) {
-    end(put(0), Q_REPITE);
-    for (uint32_t i = 0; i < gr_n;) {
-        const uint32_t *c = (const uint32_t *)(gr + i); const qh *o = (const qh *)(c + 4); uint8_t *p = put(o->size - sizeof(qh)); memcpy(p, o + 1, o->size - sizeof(qh));
+int vr_grabado(int k) { return gr_ok[k] && !gr_on; }
+void vr_repite(int k) {
+    const uint32_t d = (uint32_t)k; put_copy(Q_REPITE, &d, 4);
+    for (uint32_t i = 0; i < gr_n[k];) {
+        const uint32_t *c = (const uint32_t *)(gr[k] + i); const qh *o = (const qh *)(c + 4); uint8_t *p = put(o->size - sizeof(qh)); memcpy(p, o + 1, o->size - sizeof(qh));
         if (o->op == Q_DRAW) {  /* los punteros van dentro de la propia orden */
             gdraw *g = (gdraw *)p; const uint32_t mueve = W32(p) - (c[0] + (uint32_t)sizeof(qh));
             g->verts += mueve; g->mvp = (const float *)(W32(g->mvp) + mueve); if (g->wv) g->wv = (const float *)(W32(g->wv) + mueve); if (g->ucb) g->ucb += mueve;

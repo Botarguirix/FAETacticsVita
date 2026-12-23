@@ -93,6 +93,7 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 | v30 | 28,8 | 34 | `memcpy`/`memset` del juego nativos y menos avisos entre hilos (ojo: medido en otra pantalla, «Confirm Action») |
 | v31 | 31,9 | 32 | `terrain Step_1` tambien se calma: logica 7,7 ms, dibujo 19,4, motor 2,9 |
 | v33 | 28,0 | 38 | paneles un fotograma si y otro no (medido en «Confirm Action»; en esa misma pantalla la v30 daba 28,8) |
+| v34 | 22,1 | 47 | el mundo (`combat_draw_control Draw_0`) tambien un fotograma si y otro no, alternando con los paneles (misma pantalla que la v33) |
 
 - ✅ **Modo calma** (`tools/comun/calma.c`): aprende que cambia cada evento de terreno, unidades y control; si se repite, aplica solo eso y corre entero cada 4-8 pasos. Se aparta con botones, palancas, tactil y durante la carga. En la v26: logica 15,6 ms, dibujo 13,4, motor 4,6 `[CPU-bound]`. Se apaga con `at_calma` (en el PC, `H2_CALMA=0`).
 - 🖥️ En el PC, con y sin calma, los turnos siguen el mismo orden hasta la ronda 3; las animaciones van a otro momento y algun paso llega unos instantes mas tarde. ⬜ Ataques, muertes y final de combate con calma. ⬜ Velocidad mientras se mueve el cursor o hay ataques (la calma se aparta: sera menor).
@@ -104,4 +105,5 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ⬜ **Lo siguiente**: `draw_all_terrain`, 9 ms por fotograma (`shader_set` y envio por casilla). Las cifras por guion de la v28 y v29 (2,2 ms) no valen: se pintaban las mismas casillas (52 + 71), asi que lo mas probable es que el muestreo se saltara ese rato mientras el hilo de dibujo despertaba en cada orden. Tampoco vale, por lo mismo, el reparto logica/dibujo de esas versiones; el total por fotograma si.
 - ✅ Paneles (`general_control_Draw_64`) un fotograma si y otro no, repitiendo las ordenes graficas grabadas (`atajos.c`, `vr_repite` en `gfxq.c`): se ven bien en 4 capturas de la consola (v33). Bit 0x40 de `at_calma`. ⬜ Con el cursor en movimiento, ataques y otros menus.
 - 🖥️ Herramientas: `H2_RELOJ=1` (reloj simulado en el PC: menus unas 4 veces mas rapidos y partidas repetibles) y `PC_MUESTRAS` + `tools/vita_run/pc.py` (reparto del tiempo por funcion en la consola; quitar al acabar).
-- ⬜ Para 60 faltan unos 11 ms por paso (28,0 -> 16,7): sobre todo `combat_draw_control_Draw_0`, 12,4 ms, de los que 9,1 son `draw_all_terrain`. La GPU no se ha vuelto a medir desde el pintado de delante a atras.
+- ✅ Mundo repetido (v34, bit 0x80 de `at_calma`): solo si la vista y la proyeccion no han cambiado; imagen correcta en 4 capturas de la consola. Las animaciones del mapa se ven a la mitad de fotogramas que la logica. ⬜ Con enemigos moviendose, ataques y cursor.
+- ⬜ Para 60 faltan unos 5,4 ms por paso (22,1 -> 16,7): logica 7,8, dibujo 8,6, motor 3,4. El hilo de dibujo ya espera 6 ms al presentar (antes 0,1): la GPU empieza a ser el limite y tambien habra que bajarla.

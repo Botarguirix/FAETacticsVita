@@ -99,36 +99,50 @@ MIRA(3, 253d440) MIRA(4, 2507c30) MIRA(5, 27b9650)  /* unit Step_0, unit Step_2,
    Con el combate en calma se rehacen un fotograma si y otro no; en el otro, calma.c repite como cambian sus variables y aqui se
    repiten las ordenes graficas de la vez anterior (gfxq.c). El mundo sigue a su ritmo. En el arnes de PC no hay cola de ordenes:
    el fotograma repetido sale sin paneles, menos los que se guardan para mirar. */
-EV(287d8a0); extern uint64_t f_2ab9b30(uint32_t, uint32_t, uint32_t);  /* draw_flush: manda lo que quede por dibujar */
+EV(287d8a0); EV(2775ed0); extern uint64_t f_2abb0c0(uint32_t, uint32_t, uint32_t);  /* matriz(cual, donde) */
+extern uint64_t f_2ab9b30(uint32_t, uint32_t, uint32_t);  /* draw_flush: manda lo que quede por dibujar */
 #ifdef __vita__
-void vr_graba(int si), vr_repite(void); int vr_grabado(void);
+void vr_graba(int c, int si), vr_repite(int c); int vr_grabado(int c);
 #else
 long h2_frame(void);
-static void vr_graba(int si) { (void)si; }
-static void vr_repite(void) { }
-static int vr_grabado(void) { return (h2_frame() + 3) % 300 > 6; }
+static void vr_graba(int c, int si) { (void)c; (void)si; }
+static void vr_repite(int c) { (void)c; }
+static int vr_grabado(int c) { (void)c; return (h2_frame() + 3) % 300 > 6; }
 #endif
 uint32_t pn_rep; extern volatile int at_calma;
 /* color, opacidad, letra y alineacion quedan puestos al acabar: al repetir tambien */
-static double lapiz[5]; static int hay_lapiz;
+static double lapiz[2][5]; static int hay_lapiz[2];  /* 0 paneles, 1 mundo */
 uint64_t f_29b8480(uint32_t, uint32_t, uint32_t), f_29b83e0(uint32_t, uint32_t, uint32_t), f_29b84f0(uint32_t, uint32_t, uint32_t), f_29b8510(uint32_t, uint32_t, uint32_t), f_29b8630(uint32_t, uint32_t, uint32_t),
     f_29b8eb0(uint32_t, uint32_t, uint32_t), f_29b8de0(uint32_t, uint32_t, uint32_t), f_29b8f20(uint32_t, uint32_t, uint32_t), f_29b8f40(uint32_t, uint32_t, uint32_t), f_29b8fa0(uint32_t, uint32_t, uint32_t);
-static void lapices(uint32_t esp, int pon) {
+static void lapices(int c, uint32_t esp, int pon) {
     static xfn const lee[5] = {f_29b8480, f_29b83e0, f_29b84f0, f_29b8510, f_29b8630}, escribe[5] = {f_29b8eb0, f_29b8de0, f_29b8f20, f_29b8f40, f_29b8fa0};
     const uint32_t v = (esp - 0x100u) & ~15u, sp = v - 64u; uint32_t g[11]; for (int i = 0; i < 11; i++) g[i] = g_r[i];
     for (int i = 0; i < 5; i++) {  /* funcion(resultado, self, other, cuantos, argumentos) */
-        STD(v, pon ? lapiz[i] : 0.0); ST32(v + 8u, 0); ST32(v + 0xcu, 0); STD(v + 16u, 0.0); ST32(v + 24u, 0); ST32(v + 28u, 0);
+        STD(v, pon ? lapiz[c][i] : 0.0); ST32(v + 8u, 0); ST32(v + 0xcu, 0); STD(v + 16u, 0.0); ST32(v + 24u, 0); ST32(v + 28u, 0);
         ST32(sp, v + 16u); ST32(sp + 4u, 0); ST32(sp + 8u, 0); ST32(sp + 12u, pon ? 1u : 0u); ST32(sp + 16u, v); (pon ? escribe : lee)[i](sp - 4u, 0, 0);
-        if (!pon) { if (KIND(v + 16u)) hay_lapiz = 0; lapiz[i] = LDD(v + 16u); }
+        if (!pon) { if (KIND(v + 16u)) hay_lapiz[c] = 0; lapiz[c][i] = LDD(v + 16u); }
     }
     for (int i = 0; i < 11; i++) g_r[i] = g[i];
 }
 static void vacia(uint32_t esp) { uint32_t g[11]; for (int i = 0; i < 11; i++) g[i] = g_r[i]; f_2ab9b30(((esp - 0x100u) & ~15u) - 4u, 0, 0); for (int i = 0; i < 11; i++) g_r[i] = g[i]; }
-int pn_lista(void) { return hay_lapiz && vr_grabado(); }
-void pn_repite(uint32_t esp) { vacia(esp); vr_repite(); lapices(esp, 1); pn_rep++; }
-static uint64_t paneles(uint32_t esp, uint32_t ecx, uint32_t edx) {
-    vacia(esp); vr_graba(1); const uint64_t r = orig_287d8a0(esp, ecx, edx); const uint32_t fin = g_esp; vacia(esp); vr_graba(0); hay_lapiz = 1; lapices(esp, 0); g_esp = fin; return r;
+/* vista y proyeccion: si la camara se ha movido, lo grabado no vale */
+static uint32_t camara[2][32];
+static int mira_camara(int c, uint32_t esp, int guarda) {
+    const uint32_t v = (esp - 0x200u) & ~63u, sp = v - 64u; uint32_t g[11]; int igual = 1; for (int i = 0; i < 11; i++) g[i] = g_r[i];
+    for (uint32_t m = 0; m < 2u; m++) {
+        ST32(sp, m); ST32(sp + 4u, v); f_2abb0c0(sp - 4u, 0, 0);
+        for (uint32_t i = 0; i < 16u; i++) { const uint32_t x = LD32(v + i * 4u); if (guarda) camara[c][m * 16u + i] = x; else igual &= camara[c][m * 16u + i] == x; }
+    }
+    for (int i = 0; i < 11; i++) g_r[i] = g[i];
+    return igual;
 }
-uint64_t f_287d8a0(uint32_t esp, uint32_t ecx, uint32_t edx) {
-    return at_calma >> 6 & 1 ? calma(6, paneles, esp, ecx, edx, 0) : orig_287d8a0(esp, ecx, edx);
+int pn_lista(int c, uint32_t esp) { return hay_lapiz[c] && vr_grabado(c) && mira_camara(c, esp, 0); }
+void pn_repite(int c, uint32_t esp) { vacia(esp); vr_repite(c); lapices(c, esp, 1); pn_rep++; }
+static uint64_t rehace(int c, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx) {
+    mira_camara(c, esp, 1); vacia(esp); vr_graba(c, 1); const uint64_t r = orig(esp, ecx, edx); const uint32_t fin = g_esp; vacia(esp); vr_graba(c, 0); hay_lapiz[c] = 1; lapices(c, esp, 0); g_esp = fin; return r;
 }
+static uint64_t paneles(uint32_t esp, uint32_t ecx, uint32_t edx) { return rehace(0, orig_287d8a0, esp, ecx, edx); }
+static uint64_t mundo(uint32_t esp, uint32_t ecx, uint32_t edx) { return rehace(1, orig_2775ed0, esp, ecx, edx); }
+uint64_t f_287d8a0(uint32_t esp, uint32_t ecx, uint32_t edx) { return at_calma >> 6 & 1 ? calma(6, paneles, esp, ecx, edx, 0) : orig_287d8a0(esp, ecx, edx); }
+/* combat_draw_control Draw_0 (casillas, unidades, cursor), en los fotogramas en que los paneles se repiten */
+uint64_t f_2775ed0(uint32_t esp, uint32_t ecx, uint32_t edx) { return at_calma >> 7 & 1 ? calma(7, mundo, esp, ecx, edx, 0) : orig_2775ed0(esp, ecx, edx); }
