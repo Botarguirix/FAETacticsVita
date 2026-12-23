@@ -59,7 +59,7 @@ static void pc_guarda(uint32_t f) {
 #define pc_guarda(f) ((void)0)
 #endif
 
-/* PRUEBA_VIVO: con el juego abierto, ux0:data/faetactics/prueba.txt cambia los trucos: "calma grupo omite dibujo" (255 1 1 3) */
+/* PRUEBA_VIVO: con el juego abierto, ux0:data/faetactics/prueba.txt cambia los trucos: "calma grupo omite dibujo" (511 1 1 3) */
 #define PRUEBA_VIVO
 #ifdef PRUEBA_VIVO
 #include <psp2/io/fcntl.h>
