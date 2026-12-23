@@ -2,7 +2,21 @@
 
 ✅ visto en una PS Vita · 🖥️ comprobado solo en PC (el juego traducido en Windows, o el VPK en el emulador Vita3K) · ⬜ sin probar o sin hacer
 
-**Todavía no se ha usado ninguna Vita con este port: no hay ningún ✅.**
+## Hitos
+| Hito | Estado |
+|---|---|
+| 1. Juego traducido, corre en el PC | 🖥️ salvo terminar un combate |
+| 2. Archivos originales de Steam, sin convertir en el PC | ✅ la Vita prepara las texturas sola, una vez |
+| 3. Arranca en la Vita: título, menús, MODS, botones, letras | ✅ |
+| 4. Primer combate en la Vita | ✅ se ve; ⬜ terminarlo |
+| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ⬜ con el cursor en el mapa, 46-53 |
+| 6. 60 fps moviendo el cursor | ⬜ 35-41 (v39, 23-27 ms; un tramo de 39 ms) |
+| 7. Ataques, enemigos, muertes y final de combate | ⬜ sin medir |
+| 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
+
+**Corregido en la v39 (estaba desde la v29)**: al mover el cursor, alguna casilla salia con la mitad de abajo negra, solo en la Vita. Cada casilla es un dibujo con dos piezas encimadas (pared y tapa) y `grupo()` les daba la misma profundidad; ahora cada pieza lleva la suya (`zk`). ✅ 6 capturas sin fallo en las mismas casillas.
+
+Las secciones 1 a 5 son de antes de la primera prueba en consola; lo visto en la Vita está en las del final.
 
 ## 1. Código del juego
 - 🖥️ Traducir el `.exe` a C: 14 440 funciones y 9,5 millones de instrucciones; 77 sin traducir (0,0008 %), ninguna encontrada al jugar.
@@ -94,6 +108,10 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 | v31 | 31,9 | 32 | `terrain Step_1` tambien se calma: logica 7,7 ms, dibujo 19,4, motor 2,9 |
 | v33 | 28,0 | 38 | paneles un fotograma si y otro no (medido en «Confirm Action»; en esa misma pantalla la v30 daba 28,8) |
 | v34 | 22,1 | 47 | el mundo (`combat_draw_control Draw_0`) tambien un fotograma si y otro no, alternando con los paneles (misma pantalla que la v33) |
+| v35 | 19,7 | 51 | cuando el mundo se repite, su superficie ni se borra ni se pinta en la GPU (`sobra` en gfxq.c); medidores de depuracion apagados |
+| v36 | 17,4 | 57-58 | mundo y paneles se rehacen uno de cada tres fotogramas (`at_dibujo` = 3), en fotogramas distintos (misma pantalla) |
+| v38 | 17,0 | 59 | el recorte de pantalla solo se pide a vitaGL cuando cambia |
+| v39 | 16,9 | 60 | cada pieza de la casilla con su profundidad (arreglo de imagen) |
 
 - ✅ **Modo calma** (`tools/comun/calma.c`): aprende que cambia cada evento de terreno, unidades y control; si se repite, aplica solo eso y corre entero cada 4-8 pasos. Se aparta con botones, palancas, tactil y durante la carga. En la v26: logica 15,6 ms, dibujo 13,4, motor 4,6 `[CPU-bound]`. Se apaga con `at_calma` (en el PC, `H2_CALMA=0`).
 - 🖥️ En el PC, con y sin calma, los turnos siguen el mismo orden hasta la ronda 3; las animaciones van a otro momento y algun paso llega unos instantes mas tarde. ⬜ Ataques, muertes y final de combate con calma. ⬜ Velocidad mientras se mueve el cursor o hay ataques (la calma se aparta: sera menor).
@@ -106,4 +124,6 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ✅ Paneles (`general_control_Draw_64`) un fotograma si y otro no, repitiendo las ordenes graficas grabadas (`atajos.c`, `vr_repite` en `gfxq.c`): se ven bien en 4 capturas de la consola (v33). Bit 0x40 de `at_calma`. ⬜ Con el cursor en movimiento, ataques y otros menus.
 - 🖥️ Herramientas: `H2_RELOJ=1` (reloj simulado en el PC: menus unas 4 veces mas rapidos y partidas repetibles) y `PC_MUESTRAS` + `tools/vita_run/pc.py` (reparto del tiempo por funcion en la consola; quitar al acabar).
 - ✅ Mundo repetido (v34, bit 0x80 de `at_calma`): solo si la vista y la proyeccion no han cambiado; imagen correcta en 4 capturas de la consola. Las animaciones del mapa se ven a la mitad de fotogramas que la logica. ⬜ Con enemigos moviendose, ataques y cursor.
-- ⬜ Para 60 faltan unos 5,4 ms por paso (22,1 -> 16,7): logica 7,8, dibujo 8,6, motor 3,4. El hilo de dibujo ya espera 6 ms al presentar (antes 0,1): la GPU empieza a ser el limite y tambien habra que bajarla.
+- v36 en la consola: las animaciones del mapa y de los paneles se refrescan unas 20 veces por segundo en reposo.
+- ⬜ Moviendo el cursor: v36 23,5-27,5 ms; v39 23,1-27,5 ms (35-41 pasos por segundo) y un tramo de 39 ms. Al tocar botones el modo calma se aparta y todo corre entero. Es lo siguiente: logica 10-12, dibujo 9-10.
+- ⬜ Sin medir: enemigos moviendose, ataques, muertes, final de combate.
