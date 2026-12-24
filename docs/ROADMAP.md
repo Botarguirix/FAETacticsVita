@@ -9,7 +9,7 @@
 | 2. Archivos originales de Steam, sin convertir en el PC | ✅ la Vita prepara las texturas sola, una vez |
 | 3. Arranca en la Vita: título, menús, MODS, botones, letras | ✅ |
 | 4. Primer combate en la Vita | ✅ se ve; ⬜ terminarlo |
-| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ⬜ con el cursor quieto en el mapa, 51-54 (v40, 19,2 ms) |
+| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ✅ con el cursor quieto en el mapa, 58-61 (17,0 ms, v48); ⬜ moviendo el cursor, ~29-35 (28-34 ms, v48) |
 | 6. 60 fps moviendo el cursor | ⬜ 35-41 con pulsaciones sueltas (v39); 22-26 con una cada 0,33 s (v41, 38-45 ms) |
 | 7. Ataques, enemigos, muertes y final de combate | ⬜ sin medir |
 | 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
@@ -170,3 +170,15 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - ⬜ **FPS automatico (v43)**: solo se salta dibujos si eso acelera el juego. Compila y arranca, pero ese modo no se ha medido.
 - **Perfil moviendo el cursor (v44, 233 fotogramas, 34,9 ms)** `[CPU-bound]`: leer variables (`yyvar`) 5,1 ms, compararlas (`vc_compara`) 2,4, leer listas (`vc_lee`) 1,0; el resto, muy repartido (ninguna otra funcion pasa de 0,6 ms). Por capas: propio 13,5, motor 12,4, guiones 7,8, sistema 1,2.
   - ⬜ Siguiente prueba: juntar en memoria las variables de cada casilla. La tabla de `yyvar` ocupa 512 KiB y las reparte al azar; se supone que el coste son fallos de cache, sin comprobar.
+- ✅ **v45, medida en la .74** (23-12, 444/222 MHz, FPS en «60», cursor quieto en el mapa): **18,1 ms, 56 pasos por segundo** en los dos tramos con el arreglo. Sin el, 20,9 ms (48) en un tramo y 18,2 (54-55) en el otro.
+  - Causa: el dibujo del mundo se rehacia de mas. Una marca que pone `terrain Step_1` (variable 10d2, 86) y quita el dibujo (2) ya estaba en 2 cuando el terreno se salta su paso; la calma lo tomaba por un valor raro. Segun en que paso cayera, el mundo se rehacia 1 de cada 2 veces o 1 de cada 3. Con el arreglo (bit 0x8000) siempre 1 de cada 3.
+  - Bit 0x4000: con la cruceta cuenta que el cursor cambie de casilla (variable 8ce), no que siga apretada, y tras pulsar no se olvida lo aprendido. En la v45, moviendo el cursor, 33-40 ms (y un tramo de 53) con ello y 36-43 (y uno de 26) sin ello: ruido parecido a la diferencia, no se puede dar por ganado.
+- ✅ **v46: ademas, soltar la cruceta no recalcula nada y al apretarla corren enteros 2 pasos en vez de 4 (bits 16-17 de `at_calma`). Encendido de fabrica (`0x1c0ff`). Medida en la .74 en el mapa (23-12, 444/222): quieto 18,1-18,5 ms con ello y 18,3-19,6 sin ello.
+- ✅ **v47, medida en la .74**: las lecturas de variables (`yyvar`, 5,1 ms por fotograma en el perfil de la v44) comprueban numero y generacion de una vez, van en ensamblador y cada variable tiene un sitio de reserva (`varcache.h`, `variables.c`). En el mapa, quieto: 17,4-18,1 ms. Moviendo el cursor, con la misma cantidad de toques, igual que la v46: no se puede dar por ganado.
+  - Aviso: la primera tanda (`ab_v47`, 16,8-17,0 ms) acabo en «Choose Direction» y no en el mapa; no vale para comparar. Mirar siempre la captura.
+- ✅ **Paneles y mundo, 1 de cada 4 fotogramas en reposo** (`at_dibujo` = 4; antes 3), alternado 3/4/3/4 en la .74 en el mapa con la v47: 17,4-17,6 ms (57-58 por segundo) con 3 y **16,9-17,0 (59-61)** con 4. A cambio, las animaciones del mapa en reposo se refrescan 15 veces por segundo y no 20; al pulsar algo se redibuja como antes. De fabrica desde la v48, comprobada en la .74 sin `prueba.txt`: 16,9-17,1 ms (58-59) quieto y 28-34 ms moviendo el cursor.
+- Descartado: esperar solo 4 pasos tras un fallo de la calma (bit 0x40000, apagado). En el PC, tocando la cruceta cada 8 pasos, los eventos corren enteros igual que sin el.
+- ⬜ **Moviendo el cursor** `[CPU-bound]`: tocando rapido la camara se mueve y casi todo corre entero (control, paneles y mundo, el 100 %); en los peores tramos, 45 ms. Repetir menos no basta: hay que abaratar el paso entero (casilla y dibujo del terreno en nativo).
+  - PC, moviendo el cursor: casillas, cursor y cartel iguales. En 1 de unas 10 pulsaciones miradas la ficha de arriba cambio unos fotogramas tarde.
+  - PC, partida con movimientos y ataques fotogramas 3920-6200: mismas acciones y mismo resultado que sin atajos en los 8 comparados a ojo.
+- Descartado en el PC: `terrain Step_0` un paso si y otro no (parpadea el cartel del cursor); quitar los cambios de efecto repetidos al dibujar casillas (~10 % de `draw_all_terrain`).

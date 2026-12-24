@@ -12,6 +12,7 @@
 #include "varcache.h"
 #ifndef __vita__
 #include <windows.h>
+#include <stdio.h>
 void h2_log(const char *f, ...);
 #endif
 extern volatile uint32_t at_paso, at_mando;
@@ -20,8 +21,8 @@ extern volatile uint32_t at_paso, at_mando;
 #else
 #define CULPA(x) (void)0
 #endif
-volatile int at_calma = 0xff;                             /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles); combat_draw_control Draw_0 (mundo); 0x100: aguantar las pulsaciones; con la cruceta sola no se apartan: 0x400 las unidades, 0x800 terreno 1 y 2 (0x1000 terreno 0, 0x2000 control: solo para probar) */
-volatile uint32_t at_dibujo = 3;                            /* con todo en calma, paneles y mundo se rehacen uno de cada tantos fotogramas */
+volatile int at_calma = 0x1c0ff;                             /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles); combat_draw_control Draw_0 (mundo); 0x100: aguantar las pulsaciones; con la cruceta sola no se apartan: 0x400 las unidades, 0x800 terreno 1 y 2 (0x1000 terreno 0, 0x2000 control: solo para probar) */
+volatile uint32_t at_dibujo = 4;                            /* con todo en calma, paneles y mundo se rehacen uno de cada tantos fotogramas */
 uint32_t ca_crudo;                                       /* las cuatro palancas tal cual (Vita), para el registro */
 volatile uint32_t at_palanca;                            /* no 0: palanca movida o dedo en la pantalla */
 uint32_t ca_saltados, ca_enteros, ca_ligeros, ca_ev[8][2], ca_motivo[8];          /* motivo: 0 nueva, 1 aprendiendo, 2 novedad de fuera, 3 botones, 4 le toca, 5 con efectos, 6 contador, 7 se sale de lo visto */
@@ -39,7 +40,10 @@ static uint64_t huella(uint32_t p) {
     return h | 1u;
 }
 /* --- lo que toca el evento que se graba --- */
-uint32_t ca_graba; static const char *raro; static int graba_ev;
+uint32_t ca_castigo[8];  /* pasos sin mirar por no dejarse aprender */
+uint32_t ca_graba; static const char *raro;
+#define GRABA(x) (ca_graba = (x), vc_pon_clave())
+ static int graba_ev;
 #define NT 4096u
 static sitio toc[NT]; static uint32_t ntoc, marca[8192], sello; static uint16_t donde[8192];
 void ca_raro(const char *que) { if (!raro) raro = que; }
@@ -130,7 +134,7 @@ static void aprende(est *e, uint32_t i, double x, double y, double y0) {  /* var
 static void aprende_x(sitio *t, const sitio *q) {  /* t: x e y nuevos; q: lo que se sabia */
     const double y = num(t->y); t->d_ = y - num(t->x); t->cte = (uint16_t)clase(t->d_, q->d_, y, num(q->y), q->lo, q->hi);
     if (t->d_ == 0.0 && t->v && t->v != DEGM && t->y == q->y) t->cte = 2;  /* escribe siempre lo mismo aunque ya estuviera */
-    t->gira = q->gira || t->d_ * q->d_ < 0; t->lo = q->lo < y ? q->lo : y; t->hi = q->hi > y ? q->hi : y;
+    t->gira = (uint16_t)(((q->gira & 1u) || t->d_ * q->d_ < 0) | (t->x != q->y ? 2u : q->gira & 2u));  /* 2: otro la vuelve a poner entre vez y vez */ t->lo = q->lo < y ? q->lo : y; t->hi = q->hi > y ? q->hi : y;
 }
 /* la lista de dibujo de combat_draw_control: terrain Step_0 la rellena sin ordenar en cada paso y otro la ordena en el sitio. Lo que por
    casualidad ya estaba en su lugar tambien hay que repetirlo: si no, al moverse una unidad y cambiar el orden, esa casilla no se dibujaba */
@@ -155,10 +159,15 @@ static uint32_t nombre_de(uint32_t p, uint32_t *de) {  /* busca de quien es una 
 }
 #endif
 int at_salta(void), pn_lista(int c, uint32_t esp); void pn_repite(int c, uint32_t esp);
+uint32_t var_hueco(uint32_t self, uint32_t id);  /* variables.c */
 uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (*hecho)(void)) {
     static uint32_t mando;
 #ifndef __vita__
     static int leido; if (!leido) { const char *s = getenv("H2_CALMA"); leido = 1; if (s) at_calma = atoi(s); }
+#endif
+#ifndef __vita__
+    { static uint32_t veces[8], v0[8], s0[8], ult; veces[ev]++;  /* de cada 100 veces, cuantas corre entero cada evento, por tramos de 200 pasos */
+      if (at_paso % 200u == 0 && ult != at_paso) { ult = at_paso; long h2_frame(void); char b[200]; int n = 0; for (int k = 0; k < 8; k++) { const uint32_t v = veces[k] - v0[k], q = ca_ev[k][1] - s0[k]; n += snprintf(b + n, sizeof b - (size_t)n, " %u", v ? (unsigned)(100u - 100u * q / v) : 0u); v0[k] = veces[k]; s0[k] = ca_ev[k][1]; } h2_log("tramo: fotograma %ld, enteros%s\n", h2_frame(), b); } }
 #endif
     if (!(at_calma >> ev & 1) || ca_graba) return orig(esp, ecx, edx);
     /* se aparta del todo (sin mirar ni grabar) cuando no va a servir: mientras se carga o nacen y mueren variables, con botones, y en
@@ -166,7 +175,18 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     static uint32_t gen, gen_paso; if (gen != vc_gen) { gen = vc_gen; gen_paso = at_paso; }
     /* tras cada pulsacion todo corre entero unos pasos */
     static uint32_t cambio, quieto_botones; const int aguanta = at_calma >> 8 & 1;
-    if (at_mando != mando || at_mando || at_palanca) {
+    /* firme (0x4000): con la cruceta mantenida lo que cuenta es que el cursor cambie de casilla, no que siga apretada; y tras la
+       pulsacion no se olvida lo aprendido (abajo, "ciego") */
+    const int firme = at_calma >> 14 & 1; int entero_ya = 0;  /* control Step_0 mira la cruceta para repetir el movimiento */
+    if (firme) {
+        static uint32_t cp, cg; static uint64_t casilla;
+        if (ev == 5 && cg != vc_gen) { cp = var_hueco(LD32(esp + 4u), 0x8ceu); cg = vc_gen; }
+        if (cp && cg == vc_gen && LD64(cp) != casilla) { casilla = LD64(cp); quieto_desde = at_paso; }
+    }
+    static uint32_t suelta; if (firme && at_mando != mando && !at_mando && !(mando & ~15u) && !at_palanca) { mando = 0; suelta = at_paso; }  /* soltar la cruceta no mueve nada */
+    if (firme && ev == 5 && at_paso - suelta < 2u) entero_ya = 1;
+    if (firme && at_mando == mando && at_mando && !(at_mando & ~15u) && !at_palanca) { if (ev == 5) entero_ya = 1; }
+    else if (at_mando != mando || at_mando || at_palanca) {
         if (at_mando != mando) cambio = at_paso;
         if (((at_mando | mando) & ~15u) || at_palanca) quieto_botones = at_paso;
         mando = at_mando; quieto_desde = at_paso;
@@ -179,13 +199,14 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     const uint32_t self = LD32(esp + 4u); est *e = busca(ev, self); if (!e) return orig(esp, ecx, edx);
     /* con botones, paneles y mundo no se rehacen los dos en cada fotograma: por turnos, los paneles en el de la pulsacion y el mundo en el
        siguiente (si la camara se mueve, pn_lista lo impide y el mundo se rehace siempre) */
-    const int boton = at_paso - quieto <= 3u, turnos = aguanta && boton && ev >= 6 && e->a && e->calma >= 2 && !e->ciego; int rota = 0;
-    if ((boton && !turnos) || at_paso < e->espera) { e->visto = at_paso; e->ciego = 1; ca_motivo[3]++; return orig(esp, ecx, edx); }
+    const int boton = at_paso - quieto <= (firme ? (uint32_t)(at_calma >> 16 & 3) : 3u), turnos = aguanta && boton && ev >= 6 && e->a && e->calma >= 2 && !e->ciego; int rota = 0, pronto = 0;
+    if ((boton && !turnos) || entero_ya || at_paso < e->espera) { if (at_paso < e->espera && !boton) ca_castigo[ev]++; e->visto = at_paso; e->ciego = 1; ca_motivo[3]++; return orig(esp, ecx, edx); }
     e->visto = at_paso; const uint32_t map = LD32(self + 0x2cu); int nov = 0;
     if (!e->a || e->gen != vc_gen || !map || e->cuantas != LD32(map + 4u)) {
         if (!prepara(e)) return orig(esp, ecx, edx);
         ca_motivo[0]++; nov = 1;
-    } else if (e->ciego) { e->corta |= aguanta && e->calma >= 2; e->calma = 0; }  /* corta: ya se conocia; si una vez entera no ensena nada nuevo, vale */
+    } else if (e->ciego && firme && e->calma >= 2) pronto = 1;  /* una vez entera mirando solo lo conocido, y a seguir */
+    else if (e->ciego) { e->corta |= aguanta && e->calma >= 2; e->calma = 0; }  /* corta: ya se conocia; si una vez entera no ensena nada nuevo, vale */
     else for (uint32_t k = 0; k < e->nviv; k++) {  /* solo las que alguna vez han cambiado */
         const uint32_t i = e->viv[k], p = e->p[i]; const uint64_t x = LD64(p); int f = x != e->desp[i];
         if (__builtin_expect(f, 0) && KIND(p)) f = (uint32_t)x != (uint32_t)e->desp[i];
@@ -197,21 +218,24 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     const uint32_t cada = ev >= 6 ? at_dibujo : ev == 5 || (sordo && cerca) ? 4u : at_paso - inquieta > 2u ? 8u : 4u;
     /* Step_1 y Step_2 del terreno solo piensan un paso si y otro no (atajos.c): el entero, en uno de los que piensan */
     const int toca = turnos ? ((at_paso - cambio) & 1u) == (ev & 1u) : ev == 0 || ev == 2 ? !at_salta() && !((at_paso / 2u + e->fase) % (cada / 2u)) : ev >= 6 ? at_paso % cada == (ev & 1u) : !((at_paso + e->fase) % cada);  /* paneles y mundo, en fotogramas distintos */
-    if (e->calma >= 2 && !rota && (turnos || (!nov && !boton)) && !toca) {
+    if (e->calma >= 2 && !rota && (turnos || (!nov && !boton)) && !toca && !pronto) {
         static double zp[4096], zx[NT]; int va = e->nlista <= 4096u; pila = esp;  /* primero se mira todo y despues se escribe */
         for (uint32_t k = 0; va && k < e->nlista; k++) { const uint32_t i = e->lista[k], p = e->p[i]; va = !KIND(p) && !(i == e->reloj && LDD(p) + 1.0 > e->hi[i]) && sigue(LDD(p), num(e->a[i]), num(e->b[i]), e->cte[i], e->gira[i], e->lo[i], e->hi[i], &zp[k]); }
         for (uint32_t k = 0; va && k < e->nx; k++) {
             const sitio *t = &e->x[k]; if (t->act < 2u) continue;
             uint64_t q; if (t->v == DEGM) va = gm_lee(t, &q); else { va = !KIND(t->p); q = LD64(t->p); }
             if (ev >= 6 && t->x == t->y) { zx[k] = num(q); continue; }  /* la ultima vez, dibujar no la cambio: se queda como la haya dejado otro */
-            va = va && sigue(num(q), num(t->x), num(t->y), t->cte, t->gira, t->lo, t->hi, &zx[k]);
+            /* marca que otro objeto pone y el dibujo quita (0x8000): si el otro se salto su paso ya esta como la deja el dibujo, y no hay
+               que rehacerlo todo por eso */
+            if (ev >= 6 && (at_calma >> 15 & 1) && (t->gira & 2u) && q == t->y) { zx[k] = num(q); continue; }
+            va = va && sigue(num(q), num(t->x), num(t->y), t->cte, t->gira & 1, t->lo, t->hi, &zx[k]);
         }
         if (va && ev >= 6) va = pn_lista(ev - 6, esp);
 #ifndef __vita__
         if (va && ev < 6 && (at_calma >> 9 & 1)) {  /* arnes, vigilar: corre de verdad y dice que se habria quedado sin hacer */
             for (uint32_t i = 0; i < e->n; i++) e->desp[i] = LD64(e->p[i]);
             static uint64_t an[4096]; const uint32_t gv = vc_gen; memcpy(an, e->desp, (e->n < 4096u ? e->n : 4096u) * 8u);
-            ntoc = 0; sello++; raro = NULL; ca_graba = self; graba_ev = ev; const uint64_t r = orig(esp, ecx, edx); ca_graba = 0; if (gv != vc_gen) { olvida(e); return r; }
+            ntoc = 0; sello++; raro = NULL; GRABA(self); graba_ev = ev; const uint64_t r = orig(esp, ecx, edx); GRABA(0); if (gv != vc_gen) { olvida(e); return r; }
             static uint32_t dichos; uint32_t de;
             for (uint32_t i = 0; i < e->n && i < 4096u && dichos < 4000u; i++) { const uint32_t p = e->p[i]; if (KIND(p) || LD64(p) == an[i]) continue; double q = num(an[i]); for (uint32_t k = 0; k < e->nlista; k++) if (e->lista[k] == i) q = zp[k];
                 const double y = LDD(p), d = y > q ? y - q : q - y; if (d > 0.02) { dichos++; h2_log("vigila: paso %u ev %d propia %x: %g -> %g, se habria puesto %g\n", (unsigned)at_paso, ev, (unsigned)nombre_de(p, &de), num(an[i]), y, q); } }
@@ -235,7 +259,7 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
             const uint32_t m = LD32(self + 0x2cu);
             for (uint32_t k = 0; k < e->nlista; k++) { const uint32_t i = e->lista[k], p = e->p[i]; double z; if (!KIND(p) && sigue(LDD(p), num(e->a[i]), num(e->b[i]), e->cte[i], e->gira[i], e->lo[i], e->hi[i], &z)) continue; uint32_t id = 0; for (uint32_t j = 0; j < LD32(m); j++) if (LD32(LD32(m + 0x10u) + j * 12u) == p) id = LD32(LD32(m + 0x10u) + j * 12u + 4u);
                 h2_log("limite: ev %d propia %x | ahora %g, era %g -> %g, igual %d, de %g a %g\n", ev, (unsigned)id, LDD(p), num(e->a[i]), num(e->b[i]), e->cte[i], e->lo[i], e->hi[i]); }
-            for (uint32_t k = 0; k < e->nx; k++) { const sitio *t = &e->x[k]; if (t->act < 2u) continue; uint64_t q; double z; if (t->v == DEGM) gm_lee(t, &q); else q = LD64(t->p); if (sigue(num(q), num(t->x), num(t->y), t->cte, t->gira, t->lo, t->hi, &z)) continue;
+            for (uint32_t k = 0; k < e->nx; k++) { const sitio *t = &e->x[k]; if (t->act < 2u) continue; uint64_t q; double z; if (t->v == DEGM) gm_lee(t, &q); else q = LD64(t->p); if (sigue(num(q), num(t->x), num(t->y), t->cte, t->gira & 1, t->lo, t->hi, &z)) continue;
                 h2_log("limite: ev %d %s %x | ahora %g, era %g -> %g, igual %d, de %g a %g\n", ev, t->v == DEGM ? "GM" : t->v ? "elemento" : "ajena", (unsigned)(t->v == DEGM ? t->a : 0u), num(q), num(t->x), num(t->y), t->cte, t->lo, t->hi); }
         } }
 #endif
@@ -243,12 +267,13 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     if (nov) ca_motivo[2]++; else if (e->calma < 2) ca_motivo[1]++; else if (at_paso - quieto <= 3u) ca_motivo[3]++; else ca_motivo[4]++;
     if (nov && (!turnos || rota)) { e->calma = 0; if (ev >= 3 && ev < 6) inquieta = at_paso; }
     /* entero pero sin grabar: solo se mira como cambian los sitios ya conocidos. 1 de cada 8 se graba todo por si hay algo nuevo */
+    if (pronto) e->ligeras = 0;
     if ((!nov || turnos) && !rota && e->calma >= 2 && e->ligeras < 8u && e->nlista <= 4096u) {
         static uint64_t ta[4096], tx[NT]; int va = 1; pila = esp;
         for (uint32_t k = 0; k < e->nlista; k++) { const uint32_t p = e->p[e->lista[k]]; if (KIND(p)) va = 0; ta[k] = LD64(p); }
         for (uint32_t k = 0; va && k < e->nx; k++) { const sitio *t = &e->x[k]; if (t->act < 2u) continue; if (t->v == DEGM) va = gm_lee(t, &tx[k]); else { va = !KIND(t->p); tx[k] = LD64(t->p); } }
         if (va) {
-            const uint32_t g = vc_gen; const uint64_t r = orig(esp, ecx, edx); ca_enteros++; ca_ev[ev][0]++; ca_ligeros++; e->ligeras++;
+            const uint32_t g = vc_gen; const uint64_t r = orig(esp, ecx, edx); ca_enteros++; ca_ev[ev][0]++; ca_ligeros++; e->ligeras++; if (pronto) e->ligeras = 8;  /* la siguiente, grabando */
             if (g != vc_gen) { olvida(e); return r; }
             for (uint32_t k = 0; k < e->nviv; k++) { const uint32_t i = e->viv[k]; e->desp[i] = LD64(e->p[i]); }
             if (hecho && !hecho()) return r;
@@ -269,14 +294,14 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     }
     e->ligeras = 0;
     for (uint32_t i = 0; i < e->n; i++) { if (!e->viva[i] && e->desp[i] && e->desp[i] != LD64(e->p[i])) apunta(e, i); e->a[i] = huella(e->p[i]); }
-    ntoc = 0; sello++; raro = NULL; ca_graba = self; graba_ev = ev;
+    ntoc = 0; sello++; raro = NULL; GRABA(self); graba_ev = ev;
 #ifndef __vita__
     LARGE_INTEGER t1, t2, t3; static uint64_t dentro, fuera_; static uint32_t maxt, maxn; QueryPerformanceCounter(&t1);
 #endif
-    const uint64_t r = orig(esp, ecx, edx); ca_graba = 0; ca_enteros++; ca_ev[ev][0]++;
+    const uint64_t r = orig(esp, ecx, edx); GRABA(0); ca_enteros++; ca_ev[ev][0]++;
 #ifndef __vita__
     QueryPerformanceCounter(&t2); dentro += (uint64_t)(t2.QuadPart - t1.QuadPart); if (ntoc > maxt) maxt = ntoc; if (e->n > maxn) maxn = e->n;
-    if (ca_enteros % 2000 == 0) { for (int k = 0; k < 8; k++) h2_log("calma: evento %d: %u enteros, %u saltados\n", k, (unsigned)ca_ev[k][0], (unsigned)ca_ev[k][1]); h2_log("calma: coste propio %u %% de los eventos; hasta %u sitios y %u variables\n", (unsigned)(dentro ? fuera_ * 100u / dentro : 0), (unsigned)maxt, (unsigned)maxn); dentro = fuera_ = 0; maxt = maxn = 0; }
+    if (ca_enteros % 2000 == 0) { for (int k = 0; k < 8; k++) h2_log("calma: evento %d: %u castigos, %u enteros, %u saltados\n", k, (unsigned)ca_castigo[k], (unsigned)ca_ev[k][0], (unsigned)ca_ev[k][1]); h2_log("calma: coste propio %u %% de los eventos; hasta %u sitios y %u variables\n", (unsigned)(dentro ? fuera_ * 100u / dentro : 0), (unsigned)maxt, (unsigned)maxn); dentro = fuera_ = 0; maxt = maxn = 0; }
 #endif
 #ifndef __vita__
     if (ca_enteros % 2000 == 0) h2_log("calma: %u enteros, %u saltados; motivos: nueva %u, aprendiendo %u, novedad %u, botones %u, le toca %u; con efectos %u, contador %u, limite %u; ligeros %u\n", (unsigned)ca_enteros, (unsigned)ca_saltados, (unsigned)ca_motivo[0], (unsigned)ca_motivo[1], (unsigned)ca_motivo[2], (unsigned)ca_motivo[3], (unsigned)ca_motivo[4], (unsigned)ca_motivo[5], (unsigned)ca_motivo[6], (unsigned)ca_motivo[7], (unsigned)ca_ligeros);
@@ -342,7 +367,7 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     if (nx) memcpy(e->x, toc, nx * sizeof(sitio));
     e->nx = nx;
     if (conta) ca_motivo[6]++;
-    if (mas || conta) { e->calma = 0; if (ev >= 3 && ev < 6 && mas) inquieta = at_paso; if (++e->fallos > 3u) e->espera = at_paso + (e->fallos < 10u ? e->fallos * 4u : 40u); }
+    if (mas || conta) { e->calma = 0; if (ev >= 3 && ev < 6 && mas) inquieta = at_paso; if (++e->fallos > 3u) e->espera = at_paso + (at_calma >> 18 & 1 ? 4u : e->fallos < 10u ? e->fallos * 4u : 40u); }
     else { if (e->calma < 100) e->calma++; if (nuevo && ev < 6 && e->calma > 1) e->calma = 1;  /* algo conocido ha vuelto a cambiar: mirar otra vez en el paso siguiente */
          if (e->corta && !nuevo && e->calma < 2) e->calma = 2; if (e->calma >= 2) e->fallos = 0; }
     e->corta = 0;

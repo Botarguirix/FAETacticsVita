@@ -4,11 +4,19 @@
    La usa el codigo que pasa por tools/aligera.py. */
 #pragma once
 #include "../x86rt.h"
-typedef struct { uint32_t self, id, gen, p; } vc_e;
+/* clave = numero de variable | generacion << 13: con una sola comparacion se sabe si es la variable y si sigue valiendo. Mientras un
+   evento se graba (ca_graba), vc_clave es una que no tiene nadie: todas las lecturas pasan por vc_lento, que apunta lo que toca */
+typedef struct { uint32_t self, clave, p, id; } vc_e;
+#define VC_IDS 0x2000u
+#define VC_GMAX 0x7ffffu
+#define VC_CLAVE(id) ((id) | vc_gen << 13)
+#define VC_VALE(e) ((e)->self && (e)->id < VC_IDS && (e)->clave == VC_CLAVE((e)->id))
 #define VC_N 32768u  /* en combate hay ~400 casillas con sus variables: con 4096 se pisaban */
-#define VC_SITIO(self, id) ((((id) * 0x9e3779b1u) ^ ((self) * 0x85ebca6bu)) >> 17)
+#define VC_SITIO(self, id) (((((self) * 0x85ebca6bu) >> 17) + (id)) & (VC_N - 1u))  /* las de un objeto, seguidas */
 extern X86_TLS vc_e vc[VC_N];
-extern volatile uint32_t vc_gen;
+extern volatile uint32_t vc_gen, vc_clave;  /* vc_clave: vc_gen << 13, o ninguna mientras se graba */
+void vc_pon_clave(void);
+uint32_t vc_lento(uint32_t vt4, uint32_t self, uint32_t nada, uint32_t esp);  /* el numero de variable, en [esp] */
 uint32_t vc_miss(vc_e *e, uint32_t t, uint32_t self, uint32_t esp);
 /* calma.c: mientras un evento se graba (ca_graba: su objeto), todo lo que toca fuera de sus variables */
 extern uint32_t ca_graba; void ca_toca(uint32_t p, uint32_t v, uint32_t a, uint32_t d), ca_elem(uint32_t v, uint32_t i), ca_raro(const char *que);
@@ -41,6 +49,11 @@ static inline int vc_sintabla(uint32_t t) { if (t) vc_contabla(t); return !t; }
 #define VC_SINTABLA(zf, t) 1
 #endif
 #define VC_KIND(v) (LD32((v) + 0xcu) & 0xffffffu)
+#ifdef __vita__
+#define VC_D(p) (*(const double *)(uintptr_t)(p))
+#else
+#define VC_D(p) LDD(p)
+#endif
 #if !defined VC_FUERA || defined VC_AQUI
 #ifdef VC_AQUI
 #define VC_IN
@@ -48,15 +61,29 @@ static inline int vc_sintabla(uint32_t t) { if (t) vc_contabla(t); return !t; }
 #define VC_IN static inline __attribute__((always_inline))
 #endif
 /* self y variable (en [esp]); vt4: donde esta la funcion del motor. Sale lo mismo que daria ella */
+#if defined VC_AQUI && defined __vita__ && !defined VC_BANCO
+/* ~60.000 lecturas por fotograma: lo mismo que la de abajo, a mano, sin guardar registros (r0 vt4, r1 self, r2 id, r3 esp) */
+__attribute__((naked)) uint32_t yyvar(uint32_t vt4, uint32_t self, uint32_t id, uint32_t esp) {
+    __asm__ volatile(
+        "movw r0, #0xca6b\n movt r0, #0x85eb\n mul r0, r1, r0\n"
+        "movw ip, #:lower16:vc\n movt ip, #:upper16:vc\n"
+        "add r0, r2, r0, lsr #17\n ubfx r0, r0, #0, #15\n add ip, ip, r0, lsl #4\n"
+        "ldr r0, [ip]\n cmp r0, r1\n bne 1f\n"
+        "movw r0, #:lower16:vc_clave\n movt r0, #:upper16:vc_clave\n ldr r0, [r0]\n orr r2, r2, r0\n"
+        "ldr r0, [ip, #4]\n cmp r0, r2\n bne 1f\n"
+        "ldr r0, [ip, #8]\n bx lr\n"
+        "1: ldr r0, [r1]\n adds r0, r0, #4\n b.w vc_lento\n");  /* r2 ya no es el numero: vc_lento lo lee de [esp] */
+}
+#else
 VC_IN uint32_t yyvar(uint32_t vt4, uint32_t self, uint32_t id, uint32_t esp) {
 #ifdef VC_BANCO
     vc_n++; if (vc_graba < VC_TRAZA) { vc_tz[vc_graba][0] = self; vc_tz[vc_graba++][1] = id; }
 #endif
     vc_e *e = &vc[VC_SITIO(self, id)];
-    if (__builtin_expect(e->self == self && e->id == id && e->gen == vc_gen, 1)) { vc_check(e->p, LD32(vt4), self, esp); if (__builtin_expect(ca_graba, 0) && self != ca_graba) ca_toca(e->p, 0, 0, 0); return e->p; }
-    const uint32_t p = vc_miss(e, LD32(vt4), self, esp); if (__builtin_expect(ca_graba, 0) && self != ca_graba) ca_toca(p, 0, 0, 0);
-    return p;
+    if (__builtin_expect(e->self == self && e->clave == (id | vc_clave), 1)) { vc_check(e->p, LD32(vt4), self, esp); return e->p; }
+    return vc_lento(vt4, self, id, esp);
 }
+#endif
 
 static inline __attribute__((always_inline)) uint32_t vc_hueco(uint32_t a, uint32_t i) {  /* elemento i de la fila 0, o 0 */
     if (i < 32000u && (int32_t)LD32(a + 0x10u) > 0) { const uint32_t r = LD32(a + 4u); if ((int32_t)i < (int32_t)LD32(r)) return LD32(r + 4u) + i * 16u; }
@@ -81,10 +108,11 @@ VC_IN uint32_t vc_escribe(uint32_t esp) {  /* f_2997110 */
 VC_IN uint32_t vc_compara(uint32_t esp) {  /* f_29afee0 */
     const uint32_t a = LD32(esp), b = LD32(esp + 4u);
     if (__builtin_expect(!(VC_KIND(a) | VC_KIND(b)), 1)) {
-        const double d = LDD(a) - LDD(b), m = LDD(esp + 8u);
+        /* los valores estan alineados: leerlos directamente en la FPU ahorra pasarlos por los registros */
+        const double d = VC_D(a) - VC_D(b), m = VC_D(esp + 8u); uint32_t r = 0u; uint64_t q = 0;
+        if (!(__builtin_fabs(d) <= m)) { memcpy(&q, &d, 8); r = (int64_t)q < 0 ? 0xffffffffu : 1u; }
         /* con infinito o NaN ninguna de las tres se cumple con seguridad: a la funcion */
-        if (__builtin_expect(__builtin_fabs(d) <= 1.7976931348623157e308, 1)) {
-            const uint32_t r = __builtin_fabs(d) <= m ? 0u : d > 0.0 ? 1u : 0xffffffffu;
+        if (__builtin_expect(((uint32_t)(q >> 32) & 0x7ff00000u) != 0x7ff00000u, 1)) {
             VC_IGUAL((uint32_t)f_29afee0(esp - 4u, 0, 0) != r, "comparar"); return r;
         }
     }

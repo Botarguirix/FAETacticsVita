@@ -9,7 +9,7 @@ void h2_log(const char *f, ...); uint32_t var_hueco(uint32_t self, uint32_t id);
 typedef struct { uint32_t self, id, k; uint64_t v; } fo;
 static fo a[VC_N], b[VC_N]; static struct { uint32_t self, id, n, m; } vis[400]; static int nvis, on = -1; static uint32_t pasos, total;
 static void foto(fo *f) {
-    for (uint32_t i = 0; i < VC_N; i++) { const vc_e *e = &vc[i]; f[i].self = 0; if (e->self && e->gen == vc_gen) { f[i].self = e->self; f[i].id = e->id; f[i].k = VC_KIND(e->p); f[i].v = LD64(e->p); } }
+    for (uint32_t i = 0; i < VC_N; i++) { const vc_e *e = &vc[i]; f[i].self = 0; if (e->self && VC_VALE(e)) { f[i].self = e->self; f[i].id = e->id; f[i].k = VC_KIND(e->p); f[i].v = LD64(e->p); } }
 }
 static int igual(const fo *x, const fo *y) { return x->k == y->k && (x->k ? (uint32_t)x->v == (uint32_t)y->v : x->v == y->v); }
 static const char *nombre(uint32_t id) {

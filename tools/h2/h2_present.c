@@ -75,7 +75,7 @@ static void dump(IDXGISwapChain *sc, LONG n) {
    H2_DUMP=n: guardar un fotograma cada n (por defecto la lista fija de abajo). */
 /* Formato ampliado: fotograma:codigo[:duracion en fotogramas] (por defecto 6). */
 static struct { LONG f; UINT vk; LONG hold; } keys[256];
-static int nkeys, dump_every;
+static int nkeys, dump_every, dump_desde;  /* H2_DUMPDE: desde que fotograma */
 volatile uint8_t h2_keys_down[256];  /* lo ven GetKeyState/GetAsyncKeyState (h2.c) */
 static void keys_init(void) {
     const char *e = getenv("H2_KEYS");
@@ -88,6 +88,7 @@ static void keys_init(void) {
         if (*e == ',') e++;
     }
     if (getenv("H2_DUMP")) dump_every = atoi(getenv("H2_DUMP"));
+    if (getenv("H2_DUMPDE")) dump_desde = atoi(getenv("H2_DUMPDE"));
     h2_log("present: %d teclas programadas, volcado cada %d\n", nkeys, dump_every);
 }
 static void keys_frame(IDXGISwapChain *sc, LONG n) {
@@ -203,7 +204,7 @@ static HRESULT STDMETHODCALLTYPE hook_present(IDXGISwapChain *sc, UINT sync, UIN
     if (n % 600 == 0) { extern unsigned char g_cov[]; const char *e = getenv("H2_COV"); FILE *o = e ? fopen(e, "wb") : NULL; if (o) { fwrite(g_cov, 1, 32u << 20, o); fclose(o); } }
     if (n == 1 || n % 600 == 0) h2_log("present: %ld fotogramas\n", n);
     keys_frame(sc, n); prof_frame(n);
-    if (dump_every ? n % dump_every == 0 :
+    if (dump_every ? n % dump_every == 0 && n >= dump_desde :
         (n == 30 || n == 120 || n == 300 || n == 600 || (n % 900 == 0 && n <= 9000))) dump(sc, n);
     { extern void h2_d3d_frame(int); HRESULT r = rj_on && n % 60 ? S_OK : real_present(sc, sync, flags);  /* con el reloj simulado casi nunca se ensena: Windows frenaba a su ritmo */ h2_d3d_frame((int)n); return r; }
 }

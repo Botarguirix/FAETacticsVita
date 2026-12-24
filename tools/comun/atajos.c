@@ -21,7 +21,9 @@ static void decide(uint32_t self) {
 #endif
     const uint32_t m = at_mando; at_paso++;
     if (self != quien) { quien = self; obliga = 60; }
-    if (m != antes) { antes = m; if (obliga < 3) obliga = 3; }
+    if (m != antes) {  /* con "firme" (calma.c): la cruceta sola obliga a 2 pasos al apretarla y a ninguno al soltarla */
+        extern volatile int at_calma; const int n = (at_calma >> 14 & 1) && !((m | antes) & ~15u) ? (m ? 2 : 0) : 3; antes = m; if (obliga < n) obliga = n;
+    }
     turno ^= 1; salta = at_terreno && !obliga && turno; if (obliga) obliga--;
     if (salta) at_saltados++; else at_hechos++;
 #ifndef __vita__
