@@ -1,7 +1,8 @@
 /* Menus del port, como en Valdis Story. MODS: toque corto de SELECT (ajustes legitimos). TRUCOS: SELECT + L + R.
    Con un menu abierto el juego queda en pausa. Mantener SELECT llega al juego como siempre (guia rapida de Fae).
    - FPS: imagenes por segundo. La logica va siempre a 60 pasos. "60": dibuja siempre; "30 fijos": uno de cada dos pasos;
-     "automatico": 60, y baja a 30 (o a 20) solo si va lento Y saltarse el dibujo hace que el juego avance mas. Usa la marca de draw_enable_drawevent de GameMaker.
+     "automatico 60-30" (de fabrica): 60; si no se sostienen 50 se queda en 30 fijos, y vuelve a 60 cuando cabe. "automatico 60-20": salta
+     dibujos solo si va lento Y saltarlos hace que el juego avance mas. Usa la marca de draw_enable_drawevent de GameMaker.
    - Letra: la del juego o cualquier .ttf de app0:fuentes y de ux0:data/faetactics/fuentes (hasta 2 MB cada uno). Se ve al cerrar.
    - Panel trasero: izquierda LT, derecha RB.
    - TRUCOS: mostrar rendimiento (pasos de juego y dibujos por segundo).
@@ -115,6 +116,20 @@ static void touch(uint32_t esp) {
     if (b) { ST32(sp, b); f_2b09a60(sp - 4, 0, 0); }
     down = b;
 }
+/* "automatico 60-30": si la media de dos tramos seguidos de 30 pasos pasa de 20 ms (menos de 50 por segundo), 30 fijos. Con 30 puestos el
+   tiempo de un paso ya no dice si a 60 cabria, asi que vuelve a 60 tras 1,5 s sin cruceta ni palancas (en reposo va sobrado). Si
+   recae antes de 6 s, la proxima vez se queda el doble (hasta 30 s): nada de ir y venir */
+static int fijo30(uint64_t t, int d) {
+    extern volatile uint32_t at_mando, at_palanca; static int fijo, n, suma, lentos, asienta; static uint64_t desde, suelto, tocado; static unsigned espera = 3000000u;
+    if ((at_mando & 15u) || at_palanca) tocado = t;
+    if (fijo) { if (t - tocado > 1500000u && t - desde > espera) { fijo = 0; suelto = t; n = suma = lentos = 0; asienta = 60; vr_log("fps: vuelve a 60\n"); } return fijo; }
+    if (asienta) { asienta--; return 0; }  /* los primeros pasos tras volver salen lentos: no cuentan */
+    suma += d; if (++n < 30) return 0;
+    const int media = suma / n; n = suma = 0;
+    lentos = media > 20000 ? lentos + 1 : 0;
+    if (lentos >= 2) { lentos = 0; espera = suelto && t - suelto < 6000000u ? (espera < 16000000u ? espera * 2u : 30000000u) : 3000000u; fijo = 1; desde = t; vr_log("fps: 30 fijos, media %d us, espera %u ms\n", media, espera / 1000u); }
+    return fijo;
+}
 /* una vez por paso, antes de la logica (0x2aaa040 solo se llama desde el bucle principal). engine_over.sh la pone en su lugar */
 #define G_FRAME 0x31a1588u  /* fotogramas desde el arranque */
 #define G_DRAW 0x31a1577u   /* draw_enable_drawevent */
@@ -131,7 +146,8 @@ uint64_t f_2aaa040(uint32_t esp, uint32_t ecx, uint32_t edx) {
     static int con = 16667, sin, probar; const int d = dt > 100000 ? 100000 : dt;
     if (skipped) sin = sin ? sin + (d - sin) / 4 : d; else con += (d - con) / 8;
     const int sirve = sin * 5 < con * 4 || ++probar >= 120;
-    int skip = (opt.skip == 3 ? !skipped : sirve && debt > 6000 && skipped < opt.skip) && LD32(D(G_FRAME)) > 300;  /* no durante la carga */
+    const int fijo = opt.skip == 3 || (opt.skip == 1 && fijo30(t, d));
+    int skip = (opt.skip == 3 || opt.skip == 1 ? fijo && !skipped : sirve && debt > 6000 && skipped < opt.skip) && LD32(D(G_FRAME)) > 300;  /* no durante la carga */
     if (skip) { if (!skipped && !LD8(D(G_DRAW))) skip = 0; else ST8(D(G_DRAW), 0); }  /* el juego ya lo habia quitado */
     else if (skipped) ST8(D(G_DRAW), 1);
     skipped = skip ? skipped + 1 : 0;

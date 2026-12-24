@@ -244,9 +244,10 @@ uint64_t calma(int ev, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx, int (
     if (nov && (at_calma >> 25 & 1) && e->calma >= 2 && !turnos && e->a && e->nlista <= 4096u && e->ligeras < 8u) { pronto = 1; nov = 0; }
     e->ciego = 0;
     if ((!nov || turnos) && e->calma >= 2) { uint32_t v = 0; for (uint32_t k = 0; k < e->nx; k++) { const sitio *t = &e->x[k]; if (t->act < 2u) continue; if (t->v == v && k && t->f == t[-1].f && t->a == t[-1].a && t->d == t[-1].d) continue; if (!vale(t)) { nov = rota = 1; break; } v = t->v; } }
+    static uint32_t veces_d[2];  /* paneles y mundo se cuentan por dibujos: con uno de cada dos pasos sin dibujar (30 fps), por pasos podia no tocarles nunca */
     const uint32_t cada = ev >= 6 ? at_dibujo : ev == 5 || (sordo && cerca) ? 4u : at_paso - inquieta > 2u ? 8u : 4u;
     /* Step_1 y Step_2 del terreno solo piensan un paso si y otro no (atajos.c): el entero, en uno de los que piensan */
-    int toca = turnos ? ((at_paso - cambio) & 1u) == (ev & 1u) : ev == 0 || ev == 2 ? !at_salta() && !((at_paso / 2u + e->fase) % (cada / 2u)) : ev >= 6 ? at_paso % cada == (ev & 1u) : !((at_paso + e->fase) % cada);  /* paneles y mundo, en fotogramas distintos */
+    int toca = turnos ? ((at_paso - cambio) & 1u) == (ev & 1u) : ev == 0 || ev == 2 ? !at_salta() && !((at_paso / 2u + e->fase) % (cada / 2u)) : ev >= 6 ? (++veces_d[ev - 6] + ev) % cada == 0u : !((at_paso + e->fase) % cada);  /* paneles y mundo, en fotogramas distintos */
     if ((at_calma >> 22 & 1) && !turnos && !pronto && !nov && !boton && e->calma >= 2 && !rota) {
         const int cabe = gasto_paso != at_paso || gasto + COSTE[ev] <= TOPE;
         /* Step_1 y Step_2 del terreno no piensan en todos los pasos: si se quedan sin sitio, esperan a su proximo turno */
