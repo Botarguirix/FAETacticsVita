@@ -36,7 +36,8 @@ void gx_present(void);
 #undef vr_gfx_draw
 #undef vr_gfx_present
 
-enum { Q_WRAP, Q_FREE, Q_UPLOAD, Q_TARGET, Q_TEX, Q_VIEW, Q_SCISSOR, Q_RASTER, Q_BLEND, Q_SAMPLER, Q_TOPO, Q_CLEAR, Q_DRAW, Q_PRESENT, Q_GRABA, Q_REPITE, Q_REPITE_FIN };
+enum { Q_WRAP, Q_FREE, Q_UPLOAD, Q_TARGET, Q_TEX, Q_VIEW, Q_SCISSOR, Q_RASTER, Q_BLEND, Q_SAMPLER, Q_TOPO, Q_CLEAR, Q_DRAW, Q_PRESENT, Q_GRABA, Q_REPITE, Q_REPITE_FIN, Q_MUEVE };  /* Q_MUEVE: repetir desplazado; la superficie cambia, no se puede omitir */
+float vr_mueve[2]; static float mueve_ult[2];  /* desplazamiento de la imagen que hay en la superficie del mundo */
 typedef struct { uint32_t op, size; } qh;                          /* size: bytes de la orden, cabecera incluida */
 typedef struct { gtex *t; uint32_t x, y, w, h, pitch; const void *src; } qup;
 #define QSZ (4u << 20)
@@ -63,6 +64,7 @@ static void run(uint32_t op, uint8_t *b) {
     case Q_DRAW: gx_draw((gdraw *)b); break;
     /* paneles grabados: se repiten partiendo del mismo estado que cuando se grabaron, y luego se deja todo como estaba */
     case Q_GRABA: vr_gfx_estado(st_ini[*(uint32_t *)b], 0); break;
+    case Q_MUEVE:
     case Q_REPITE: vr_gfx_estado(st_antes, 0); vr_gfx_estado(st_ini[*(uint32_t *)b], 1); break;
     case Q_REPITE_FIN: vr_gfx_estado(st_antes, 1); break;
     case Q_PRESENT: { uint32_t t = sceKernelGetProcessTimeLow(); gx_present(); vr_q_us[1] += sceKernelGetProcessTimeLow() - t; } sceKernelSignalSema(s_frame, 1); break;
@@ -157,17 +159,20 @@ static void end(void *p, uint32_t op) {
 static void put_copy(uint32_t op, const void *d, uint32_t n);
 void vr_graba(int k, int si) {
     if (!gr[k] && !(gr[k] = malloc(GRMAX))) return;
-    if (si) { const uint32_t d = (uint32_t)k; put_copy(Q_GRABA, &d, 4); gr_n[k] = 0; gr_ok[k] = 1; }
+    if (si) { if (k == 1) mueve_ult[0] = mueve_ult[1] = 0.0f; const uint32_t d = (uint32_t)k; put_copy(Q_GRABA, &d, 4); gr_n[k] = 0; gr_ok[k] = 1; }
     gr_on = si ? k + 1 : 0;
 }
 int vr_grabado(int k) { return gr_ok[k] && !gr_on; }
 void vr_repite(int k) {
-    const uint32_t d = (uint32_t)k; put_copy(Q_REPITE, &d, 4);
+    const uint32_t d = (uint32_t)k; const float dx = vr_mueve[0], dy = vr_mueve[1]; uint32_t op = Q_REPITE;
+    if (k == 1) { if (dx != mueve_ult[0] || dy != mueve_ult[1]) op = Q_MUEVE; mueve_ult[0] = dx; mueve_ult[1] = dy; }
+    put_copy(op, &d, 4);
     for (uint32_t i = 0; i < gr_n[k];) {
         const uint32_t *c = (const uint32_t *)(gr[k] + i); const qh *o = (const qh *)(c + 4); uint8_t *p = put(o->size - sizeof(qh)); memcpy(p, o + 1, o->size - sizeof(qh));
         if (o->op == Q_DRAW) {  /* los punteros van dentro de la propia orden */
             gdraw *g = (gdraw *)p; const uint32_t mueve = W32(p) - (c[0] + (uint32_t)sizeof(qh));
             g->verts += mueve; g->mvp = (const float *)(W32(g->mvp) + mueve); if (g->wv) g->wv = (const float *)(W32(g->wv) + mueve); if (g->ucb) g->ucb += mueve;
+            if (k == 1 && (dx != 0.0f || dy != 0.0f)) { float *m = (float *)g->mvp; m[12] += dx; m[13] += dy; }
         }
         i += o->size + 16u; end(p, o->op);
     }

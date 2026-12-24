@@ -21,7 +21,7 @@ extern volatile uint32_t at_paso, at_mando;
 #else
 #define CULPA(x) (void)0
 #endif
-volatile int at_calma = 0x1c0ff;                             /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles); combat_draw_control Draw_0 (mundo); 0x100: aguantar las pulsaciones; con la cruceta sola no se apartan: 0x400 las unidades, 0x800 terreno 1 y 2 (0x1000 terreno 0, 0x2000 control: solo para probar) */
+volatile int at_calma = 0x9c0ff;                             /* un bit por evento: terreno 1, 0 y 2; unidad 0 y 2; control 0; control Draw_64 (paneles); combat_draw_control Draw_0 (mundo); 0x100: aguantar las pulsaciones; con la cruceta sola no se apartan: 0x400 las unidades, 0x800 terreno 1 y 2 (0x1000 terreno 0, 0x2000 control: solo para probar) */
 volatile uint32_t at_dibujo = 4;                            /* con todo en calma, paneles y mundo se rehacen uno de cada tantos fotogramas */
 uint32_t ca_crudo;                                       /* las cuatro palancas tal cual (Vita), para el registro */
 volatile uint32_t at_palanca;                            /* no 0: palanca movida o dedo en la pantalla */

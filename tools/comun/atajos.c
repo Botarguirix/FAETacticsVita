@@ -105,7 +105,9 @@ EV(287d8a0); EV(2775ed0); extern uint64_t f_2abb0c0(uint32_t, uint32_t, uint32_t
 extern uint64_t f_2ab9b30(uint32_t, uint32_t, uint32_t);  /* draw_flush: manda lo que quede por dibujar */
 #ifdef __vita__
 void vr_graba(int c, int si), vr_repite(int c); int vr_grabado(int c);
+extern float vr_mueve[2];  /* gfxq.c: desplazamiento (clip) con que se repite lo grabado */
 #else
+static float vr_mueve[2];
 long h2_frame(void);
 static void vr_graba(int c, int si) { (void)c; (void)si; }
 static void vr_repite(int c) { (void)c; }
@@ -139,13 +141,42 @@ static int mira_camara(int c, uint32_t esp, int guarda) {
     if (c == 1 && !igual) at_camara = at_paso;
     return igual;
 }
+/* Camara en marcha (0x80000): el mundo grabado se repite desplazado lo mismo que se ha movido la camara, sin correr el guion, y solo
+   se redibuja de verdad 1 de cada at_mueve fotogramas. Vale si la vista solo se ha trasladado: proyeccion y giro iguales */
+volatile int at_mueve = 3; uint32_t pn_movidos; static int seguidos;
+static int camara_movida(uint32_t esp, float *d) {
+    const uint32_t v = (esp - 0x200u) & ~63u, sp = v - 64u; uint32_t g[11]; float ahora[32], antes[32]; int vale = 1;
+    for (int i = 0; i < 11; i++) g[i] = g_r[i];
+    for (uint32_t m = 0; m < 2u; m++) { ST32(sp, m); ST32(sp + 4u, v); f_2abb0c0(sp - 4u, 0, 0); for (uint32_t i = 0; i < 16u; i++) { const uint32_t x = LD32(v + i * 4u); memcpy(&ahora[m * 16u + i], &x, 4); } }
+    for (int i = 0; i < 11; i++) g_r[i] = g[i];
+    memcpy(antes, camara[1], sizeof antes);
+    for (uint32_t i = 0; i < 32u; i++) if (i != 12u && i != 13u) vale &= ahora[i] == antes[i];
+    const float x = ahora[12] - antes[12], y = ahora[13] - antes[13];
+    if (!vale || (x == 0.0f && y == 0.0f)) return 0;
+    d[0] = x * ahora[16] + y * ahora[20]; d[1] = x * ahora[17] + y * ahora[21];
+    return d[0] > -0.25f && d[0] < 0.25f && d[1] > -0.25f && d[1] < 0.25f;  /* un salto grande se redibuja */
+}
+static int desplaza(uint32_t esp) {
+    float d[2];
+    if (!(at_calma >> 19 & 1) || seguidos >= at_mueve - 1 || !hay_lapiz[1] || !vr_grabado(1) || !camara_movida(esp, d)) return 0;
+    at_camara = at_paso; vr_mueve[0] = d[0]; vr_mueve[1] = d[1]; vacia(esp); vr_repite(1); vr_mueve[0] = vr_mueve[1] = 0.0f; lapices(1, esp, 1);
+    seguidos++; pn_movidos++;
+#ifndef __vita__
+    if (pn_movidos % 10u == 1) h2_log("movido: %u, desplazamiento %g %g, paso %u\n", (unsigned)pn_movidos, (double)d[0], (double)d[1], (unsigned)at_paso);
+#endif
+    return 1;
+}
 int pn_lista(int c, uint32_t esp) { return hay_lapiz[c] && vr_grabado(c) && mira_camara(c, esp, 0); }
 void pn_repite(int c, uint32_t esp) { vacia(esp); vr_repite(c); lapices(c, esp, 1); pn_rep++; }
 static uint64_t rehace(int c, xfn orig, uint32_t esp, uint32_t ecx, uint32_t edx) {
+    if (c == 1) seguidos = 0;
     mira_camara(c, esp, 1); vacia(esp); vr_graba(c, 1); const uint64_t r = orig(esp, ecx, edx); const uint32_t fin = g_esp; vacia(esp); vr_graba(c, 0); hay_lapiz[c] = 1; lapices(c, esp, 0); g_esp = fin; return r;
 }
 static uint64_t paneles(uint32_t esp, uint32_t ecx, uint32_t edx) { return rehace(0, orig_287d8a0, esp, ecx, edx); }
 static uint64_t mundo(uint32_t esp, uint32_t ecx, uint32_t edx) { return rehace(1, orig_2775ed0, esp, ecx, edx); }
 uint64_t f_287d8a0(uint32_t esp, uint32_t ecx, uint32_t edx) { return at_calma >> 6 & 1 ? calma(6, paneles, esp, ecx, edx, 0) : orig_287d8a0(esp, ecx, edx); }
 /* combat_draw_control Draw_0 (casillas, unidades, cursor), en los fotogramas en que los paneles se repiten */
-uint64_t f_2775ed0(uint32_t esp, uint32_t ecx, uint32_t edx) { return at_calma >> 7 & 1 ? calma(7, mundo, esp, ecx, edx, 0) : orig_2775ed0(esp, ecx, edx); }
+uint64_t f_2775ed0(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    if (desplaza(esp)) { g_esp = esp + 4u; return 0; }
+    return at_calma >> 7 & 1 ? calma(7, mundo, esp, ecx, edx, 0) : orig_2775ed0(esp, ecx, edx);
+}
