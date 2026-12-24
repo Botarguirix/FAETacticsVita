@@ -12,6 +12,7 @@
 #include <ctype.h>
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
+#include <psp2/kernel/processmgr.h>
 #include "vr.h"
 
 #define EXT_BASE 0xFFD00000u
@@ -85,8 +86,14 @@ static void rear(uint16_t *b, uint8_t *lt) {
     extern int vr_rear_mode(void); const int m = vr_rear_mode(); if (m == 2) return;
     static int on; if (!on) { on = 1; sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); }
     SceTouchData t; memset(&t, 0, sizeof t); if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) < 0) return;
-    for (unsigned i = 0; i < t.reportNum && i < 6; i++) {
-        const int x = t.report[i].x, y = t.report[i].y;
+    /* un dedo que descansa detras (o la mesa) no es una pulsacion: a los 1,5 s deja de contar hasta que se levante. Si contara,
+       el juego lo veria pulsado siempre y el modo calma no entraria nunca (de 52 a 20 pasos por segundo, medido) */
+    static struct { int id; uint64_t t0; } ded[6]; static int nded; const uint64_t ya = sceKernelGetProcessTimeWide();
+    int n = t.reportNum < 6 ? (int)t.reportNum : 6; uint64_t desde[6];
+    for (int i = 0; i < n; i++) { desde[i] = ya; for (int k = 0; k < nded; k++) if (ded[k].id == t.report[i].id) desde[i] = ded[k].t0; }
+    nded = n; for (int i = 0; i < n; i++) { ded[i].id = t.report[i].id; ded[i].t0 = desde[i]; }
+    for (int i = 0; i < n; i++) {
+        const int x = t.report[i].x, y = t.report[i].y; if (ya - desde[i] > 1500000u) continue;
         if (m == 0 && (y > 400 || (x > 720 && x < 1200))) continue;  /* solo arriba, con hueco en el centro */
         if (x < 960) *lt = 255; else *b |= 0x0200;
     }

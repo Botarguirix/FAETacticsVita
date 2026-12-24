@@ -1,7 +1,7 @@
 /* Menus del port, como en Valdis Story. MODS: toque corto de SELECT (ajustes legitimos). TRUCOS: SELECT + L + R.
    Con un menu abierto el juego queda en pausa. Mantener SELECT llega al juego como siempre (guia rapida de Fae).
    - FPS: imagenes por segundo. La logica va siempre a 60 pasos. "60": dibuja siempre; "30 fijos": uno de cada dos pasos;
-     "automatico": 60, y baja a 30 (o a 20) solo si va lento. Usa la marca de draw_enable_drawevent de GameMaker.
+     "automatico": 60, y baja a 30 (o a 20) solo si va lento Y saltarse el dibujo hace que el juego avance mas. Usa la marca de draw_enable_drawevent de GameMaker.
    - Letra: la del juego o cualquier .ttf de app0:fuentes y de ux0:data/faetactics/fuentes (hasta 2 MB cada uno). Se ve al cerrar.
    - Panel trasero: izquierda LT, derecha RB.
    - TRUCOS: mostrar rendimiento (pasos de juego y dibujos por segundo).
@@ -126,10 +126,16 @@ uint64_t f_2aaa040(uint32_t esp, uint32_t ecx, uint32_t edx) {
     uint64_t t = sceKernelGetProcessTimeWide(); int dt = last ? (int)(t - last) : 16667; last = t; steps++;
     if (t - sec >= 1000000u) { f_steps = steps; f_draws = draws; steps = draws = 0; sec = t; text(); }
     debt += dt - 16667; if (debt < 0) debt = 0; if (debt > 33000) debt = 33000;
-    int skip = (opt.skip == 3 ? !skipped : debt > 6000 && skipped < opt.skip) && LD32(D(G_FRAME)) > 300;  /* no durante la carga */
+    /* lo que dura un paso con dibujo y sin el (dt es del paso anterior). Si sin dibujo no baja al menos un 20 % (lo lento es la logica),
+       saltar solo quita imagenes. Cada 2 s se prueba un salto para volver a medir */
+    static int con = 16667, sin, probar; const int d = dt > 100000 ? 100000 : dt;
+    if (skipped) sin = sin ? sin + (d - sin) / 4 : d; else con += (d - con) / 8;
+    const int sirve = sin * 5 < con * 4 || ++probar >= 120;
+    int skip = (opt.skip == 3 ? !skipped : sirve && debt > 6000 && skipped < opt.skip) && LD32(D(G_FRAME)) > 300;  /* no durante la carga */
     if (skip) { if (!skipped && !LD8(D(G_DRAW))) skip = 0; else ST8(D(G_DRAW), 0); }  /* el juego ya lo habia quitado */
     else if (skipped) ST8(D(G_DRAW), 1);
     skipped = skip ? skipped + 1 : 0;
+    if (skip) probar = 0;
     /* GameMaker espera hasta 1/60 s desde G_T0: se le resta el retraso para que lo recupere */
     if (debt) { uint64_t s = LD64(D(G_T0)); if (s > (uint64_t)debt) ST64(D(G_T0), s - (uint64_t)debt); }
     touch(esp);
