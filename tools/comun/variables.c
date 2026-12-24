@@ -110,26 +110,41 @@ static uint32_t vc_n, vc_graba = VC_TRAZA, vc_tz[VC_TRAZA][2];
 #endif
 #include "varcache.h"
 X86_TLS vc_e vc[VC_N];
-volatile uint32_t vc_gen = 1;
+volatile uint32_t vc_gen = 1, vc_clave = 1u << 13;
+void vc_pon_clave(void) { vc_clave = (ca_graba ? VC_GMAX : vc_gen) << 13; }
 xfn dispatch(uint32_t);
 void at_apunta(uint32_t self, uint32_t id, uint32_t p);  /* atajos.c */
+/* cada variable tiene dos sitios: si otra le quita el suyo pasa al de reserva, y al volver a hacer falta se cambian. Solo si no esta en
+   ninguno se busca en el mapa del objeto (~500 veces por paso cuando solo habia uno) */
+#define VC_RESERVA(e) (&vc[(uint32_t)((e) - vc) ^ (VC_N / 2u)])
+static int vc_recupera(vc_e *e, uint32_t self, uint32_t id) {
+    vc_e *o = VC_RESERVA(e); if (o->self != self || id >= VC_IDS || o->clave != VC_CLAVE(id)) return 0;
+    const vc_e t = *e; *e = *o; *o = t; return 1;
+}
 uint32_t vc_miss(vc_e *e, uint32_t t, uint32_t self, uint32_t esp) {
     const uint32_t id = LD32(esp);
 #ifdef X86_TRACE_ON  /* arnes: por que falla */
     { void h2_log(const char *f, ...); extern volatile uint32_t at_paso; static uint32_t n, nuevo, choca, viejo, g0, p0; n++;
-      if (!e->gen) nuevo++; else if (e->self != self || e->id != id) choca++; else viejo++;
+      if (!e->clave) nuevo++; else if (e->self != self || e->id != id) choca++; else viejo++;
       if (n % 200000 == 0) { h2_log("vc_miss: %u (nuevas %u, choques %u, caducadas %u), vc_gen +%u, pasos %u\n", n, nuevo, choca, viejo, vc_gen - g0, at_paso - p0); nuevo = choca = viejo = 0; g0 = vc_gen; p0 = at_paso; } }
 #endif
     const uint32_t p = (uint32_t)(t == D(0x2979f90u) ? f_2979f90 : dispatch(t))(esp - 4u, self, 0);
-    e->self = self; e->id = id; e->gen = vc_gen; e->p = p; at_apunta(self, id, p); return p;
+    if (id < VC_IDS) { if (VC_VALE(e)) *VC_RESERVA(e) = *e; e->self = self; e->id = id; e->clave = VC_CLAVE(id); e->p = p; }
+    at_apunta(self, id, p); return p;
+}
+uint32_t vc_lento(uint32_t vt4, uint32_t self, uint32_t nada, uint32_t esp) {
+    (void)nada; const uint32_t id = LD32(esp); vc_e *e = &vc[VC_SITIO(self, id)]; uint32_t p;
+    if ((e->self == self && id < VC_IDS && e->clave == VC_CLAVE(id)) || vc_recupera(e, self, id)) { p = e->p; vc_check(p, LD32(vt4), self, esp); } else p = vc_miss(e, LD32(vt4), self, esp);
+    if (ca_graba && self != ca_graba) ca_toca(p, 0, 0, 0);
+    return p;
 }
 uint32_t var_hueco(uint32_t self, uint32_t id) {  /* donde esta la variable de esa instancia, o 0 si aun no existe */
     vc_e *e = &vc[VC_SITIO(self, id)];
-    if (e->self == self && e->id == id && e->gen == vc_gen) return e->p;
+    if ((e->self == self && id < VC_IDS && e->clave == VC_CLAVE(id)) || vc_recupera(e, self, id)) return e->p;
     const uint32_t map = LD32(self + 0x2cu); if (!map) return 0;
     const int32_t i = find(map, id); if (i < 0) return 0;
     const uint32_t p = LD32(LD32(map + 0x10u) + (uint32_t)i * 12u);
-    if (p) { e->self = self; e->id = id; e->gen = vc_gen; e->p = p; at_apunta(self, id, p); }
+    if (p) { if (id < VC_IDS) { if (VC_VALE(e)) *VC_RESERVA(e) = *e; e->self = self; e->id = id; e->clave = VC_CLAVE(id); e->p = p; } at_apunta(self, id, p); }
     return p;
 }
 #ifdef X86_TRACE_ON
@@ -142,8 +157,12 @@ void vc_igual(int mal, const char *que) { cuenta(mal, que); }
 #ifdef VARCACHE_PRUEBA  /* ademas de -DVARIABLES_PRUEBA: cada variable recordada (muy lento) */
 void vc_check(uint32_t p, uint32_t t, uint32_t self, uint32_t esp) { cuenta((uint32_t)dispatch(t)(esp - 4u, self, 0) != p, "variable recordada"); }
 #endif
+static void otra_gen(void) {  /* la generacion cabe en 19 bits: al dar la vuelta se vacia todo */
+    if ((++vc_gen & VC_GMAX) == VC_GMAX) { vc_gen++; memset(vc, 0, sizeof vc); }
+    vc_pon_clave();
+}
 #define LIBERA(a) extern uint64_t orig_##a(uint32_t, uint32_t, uint32_t); \
-    uint64_t f_##a(uint32_t esp, uint32_t ecx, uint32_t edx) { vc_gen++; uint64_t r = orig_##a(esp, ecx, edx); vc_gen++; return r; }
+    uint64_t f_##a(uint32_t esp, uint32_t ecx, uint32_t edx) { otra_gen(); uint64_t r = orig_##a(esp, ecx, edx); otra_gen(); return r; }
 LIBERA(29732f0) LIBERA(2979200) LIBERA(2993e00)
 #ifndef VC_BANCO
 void vc_banco(uint32_t f) { (void)f; }
@@ -154,15 +173,15 @@ void vc_banco(uint32_t fotogramas) {
     vr_log("variables: %u lecturas por fotograma\n", (unsigned)(vc_n / fotogramas)); vc_n = 0;
     if (n == VC_TRAZA && turno) {
 #define LIMPIA for (uint32_t i = 0; i < sizeof otra; i += 32) s += otra[i]++; s += 0
-        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; bien += e->self == vc_tz[i][0] && e->id == vc_tz[i][1] && e->gen == vc_gen; }
+        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; bien += e->self == vc_tz[i][0] && e->id == vc_tz[i][1] && VC_VALE(e); }
         LIMPIA; t[0] = sceKernelGetProcessTimeLow();
         for (uint32_t i = 0; i < n; i++) s += vc_tz[i][0] ^ vc_tz[i][1];
         t[1] = sceKernelGetProcessTimeLow();
         for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; s += e->self == vc_tz[i][0] ? e->p : 0; }
         t[2] = sceKernelGetProcessTimeLow();
-        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; if (e->self == vc_tz[i][0] && e->gen == vc_gen) s += LD32(e->p + 0xcu) + LD32(e->p); }
+        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; if (e->self == vc_tz[i][0] && VC_VALE(e)) s += LD32(e->p + 0xcu) + LD32(e->p); }
         t[3] = sceKernelGetProcessTimeLow();
-        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; if (e->self == vc_tz[i][0] && e->gen == vc_gen) s += LD32(e->p + 0xcu) + LD32(e->p); }
+        for (uint32_t i = 0; i < n; i++) { const vc_e *e = &vc[VC_SITIO(vc_tz[i][0], vc_tz[i][1])]; if (e->self == vc_tz[i][0] && VC_VALE(e)) s += LD32(e->p + 0xcu) + LD32(e->p); }
         t[4] = sceKernelGetProcessTimeLow();
         for (uint32_t i = 0; i < 2000000u; i++) x = i;
         t[5] = sceKernelGetProcessTimeLow();
