@@ -160,3 +160,13 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   - No se deja en el codigo (copia local en `work/v42_fluidez_descartado.patch`).
   - Tambien descartado, en el PC: saltar pasos de las unidades. Las cinco desaparecen de la lista de dibujo (93 de 93 fotogramas).
 - ⬜ **Meta actual: 30 fps estables moviendo el cursor**, con la logica a 60 pasos (criterio de Valdis). No llega: la logica sola son ~23 ms por fotograma, y harian falta ~12. Queda reescribir en nativo la logica del terreno, las unidades y los paneles.
+- ✅ **v44, medida en la .74** (23-12, 444/222 MHz, FPS en «60»): **un dedo apoyado en el panel trasero dejaba el juego a 20 pasos por segundo**.
+  - El panel hace de LT y RB. Un contacto que no se levantaba contaba como RB pulsado siempre (`mando 00000200` en el registro) y el modo calma no entraba nunca. Al jugar, los dedos descansan justo ahi.
+  - Ahora un contacto deja de contar a los 1,5 s, hasta que se levante (`rear()` en `imports_ext.c`). A cambio, LT y RB no se pueden mantener desde el panel mas de ese tiempo.
+  - Cursor quieto, con el panel en «SOLO ARRIBA»: v43 51,3 ms (20 pasos por segundo); v44 21,6-21,9 ms (47-48), con el muestreo del perfil encendido, que tambien cuesta.
+  - Las medidas de la v39 a la v42 no estaban afectadas (`mando 00000000`).
+  - Moviendo el cursor sigue igual: v43 con el panel apagado, 36-48 ms; v44 con perfil, 34-52 ms.
+  - ⬜ Falta probarla con las manos: dedos detras mientras se juega, y toques cortos de LT y RB.
+- ⬜ **FPS automatico (v43)**: solo se salta dibujos si eso acelera el juego. Compila y arranca, pero ese modo no se ha medido.
+- **Perfil moviendo el cursor (v44, 233 fotogramas, 34,9 ms)** `[CPU-bound]`: leer variables (`yyvar`) 5,1 ms, compararlas (`vc_compara`) 2,4, leer listas (`vc_lee`) 1,0; el resto, muy repartido (ninguna otra funcion pasa de 0,6 ms). Por capas: propio 13,5, motor 12,4, guiones 7,8, sistema 1,2.
+  - ⬜ Siguiente prueba: juntar en memoria las variables de cada casilla. La tabla de `yyvar` ocupa 512 KiB y las reparte al azar; se supone que el coste son fallos de cache, sin comprobar.
