@@ -81,6 +81,8 @@ static void prueba_vivo(void) {
 #define prueba_vivo() ((void)0)
 #endif
 static int ok_ptr(uint32_t p) { return p >= 0x81000000u && p < 0xA0000000u; }
+/* los nombres de guiones son textos fijos del .exe: fuera de el es un puntero caducado, y leerlo tumbaba el juego */
+static int ok_nom(uint32_t p) { return p >= D(0x401000u) && p < D(0x3200000u); }
 static int sampler(SceSize a, void *b) {
     (void)a; (void)b;
     for (;;) {
@@ -103,11 +105,11 @@ static int sampler(SceSize a, void *b) {
             uint32_t r = p, g = 0;
             while (ok_ptr(r) && g++ < 60) {
                 uint32_t m = LD32(r + 4), x = LD32(r);
-                if (ok_ptr(m)) for (uint32_t i = 0, h = m * 2654435761u >> 22; i < 16; i++) { uint32_t k = (h + i) % 1024u; if (!inc[k].n) inc[k].name = m; if (inc[k].name == m) { if (inc[k].seen != total) { inc[k].seen = total; inc[k].n++; } break; } }
+                if (ok_nom(m)) for (uint32_t i = 0, h = m * 2654435761u >> 22; i < 16; i++) { uint32_t k = (h + i) % 1024u; if (!inc[k].n) inc[k].name = m; if (inc[k].name == m) { if (inc[k].seen != total) { inc[k].seen = total; inc[k].n++; } break; } }
                 if (!ok_ptr(x)) break;
                 r = x;
             }
-            uint32_t rn = ok_ptr(p) ? LD32(r + 4) : 0; kind[!ok_ptr(rn) ? 2 : strstr(P(rn), "_Draw_") ? 1 : 0]++;
+            uint32_t rn = ok_ptr(p) ? LD32(r + 4) : 0; kind[!ok_nom(rn) ? 2 : strstr(P(rn), "_Draw_") ? 1 : 0]++;
         }
         uint32_t h = (nm * 31u + ln * 2654435761u) >> 7;
         for (uint32_t i = 0; i < 16; i++) {
@@ -187,7 +189,7 @@ void vr_prof_dump(uint32_t frames) {
         if (!bn || ms * bn / t < 0.1) break;
         uint32_t nm = tab[best].name;
         for (uint32_t k = 0; k < N; k++) if (tab[k].n && tab[k].name == nm) sum += tab[k].n;
-        vr_log("  %5.2f ms  %s:%d  (todo el script %.2f)\n", ms * bn / t, ok_ptr(nm) ? (const char *)P(nm) : "(sin script)",
+        vr_log("  %5.2f ms  %s:%d  (todo el script %.2f)\n", ms * bn / t, ok_nom(nm) ? (const char *)P(nm) : "(sin script)",
                (int)tab[best].line, ms * sum / t);
         tab[best].line |= SEEN;
     }

@@ -207,3 +207,15 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   - Ritmo normal: 21,65 y 21,19 ms con v57; **20,89 y 20,68** con v58. Rapido: 22,68 y 22,84; **21,52 y 21,27**.
   - El 95 % de los pasos baja de 34,5-39,8 ms a 33,3. **60 moviendo el cursor aun no** `[CPU-bound]`.
   - A cambio, mientras la camara se mueve las animaciones del mapa se refrescan menos veces.
+- ✅ **v59-v60, probado en la .74 y descartado** (24-12): repartir las unidades entre los pasos tras un toque. Sin ello 20,56 y 20,35 ms; con ello 20,55 y 20,39. Copia en `work/v59_reparte_unidades.patch`.
+  - El reparto por paso ya es plano (18-27 ms, tambien con pocos eventos enteros): repartir mas no da. Falta bajar lo que cuesta un paso base (motor, mundo desplazado y eventos por turno).
+  - ✅ Arreglado un cuelgue del medidor de pruebas (leia el nombre de un guion con un puntero caducado; volcado de la v59).
+  - ⬜ Sin medir: a 500 MHz (lo sube el usuario; calienta y gasta mas bateria).
+- v61-v64 (24-12), bloqueo a 30 pedido por el usuario ("por debajo de 50 bloquealo en 30 como en valdis"), en "AUTOMATICO 60-30" (de fabrica):
+  ✅ (.74, v64) si dos tramos de 30 pasos pasan de 20 ms queda en 30 dibujos y 60 pasos; vuelve a 60 tras 1,5 s sin cruceta ni palancas (minimo 3 s en 30).
+  ✅ Mapa de combate: 60/60 en reposo; moviendo el cursor, 60 pasos y 30 dibujos. RAM libre ~129 MiB, CDRAM libre minima 2277 KiB `[VMEM-bound]`, audio 115 us.
+  🖥️ v65: la espera se duplica si recae antes de 6 s (en v64 eran 2 s y nunca se duplicaba). Compilada, sin probar en la Vita.
+  ⬜ Turnos enemigos, ataques y animaciones largas sin tocar el mando: pueden alternar 30 y 60.
+  ⬜ El cartel "Hold X to Continue" a veces necesita una tercera pulsacion (visto en v61 y v63; causa sin averiguar).
+  Cuidado: las medidas "automaticas" de v62-v64 antes de las 17:20 fueron a 30 fijos: el agente da por hecha una subida con el mismo archivo
+  de origen y destino. Para repetirla hay que usar otro nombre de origen. La .74 queda con la opcion en automatico (antes "60").
