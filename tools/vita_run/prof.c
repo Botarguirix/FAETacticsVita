@@ -162,7 +162,7 @@ void vr_prof_dump(uint32_t frames) {
     }
     { extern uint32_t vr_tile_n, vr_tile_us, vr_tile_miss, vr_audio_us, vr_audio_n, mz_starved; vr_log("  losetas leidas %u (%u us cada una), sin hueco %u; audio %u us por bloque de 11,6 ms, sin datos %u\n", (unsigned)vr_tile_n, (unsigned)(vr_tile_n ? vr_tile_us / vr_tile_n : 0), (unsigned)vr_tile_miss,
         (unsigned)(vr_audio_n ? vr_audio_us / vr_audio_n : 0), (unsigned)mz_starved); vr_tile_n = vr_tile_us = vr_tile_miss = vr_audio_us = vr_audio_n = mz_starved = 0; }
-    { extern uint32_t pn_rep; static uint32_t r0; vr_log("  dibujo repetido %.2f por fotograma\n", (double)(pn_rep - r0) / f); r0 = pn_rep; }
+    { extern uint32_t pn_rep, pn_movidos; static uint32_t r0, m0; vr_log("  dibujo repetido %.2f por fotograma, mundo desplazado %.2f\n", (double)(pn_rep - r0) / f, (double)(pn_movidos - m0) / f); r0 = pn_rep; m0 = pn_movidos; }
     { extern uint32_t vr_gr[4]; extern uint32_t vr_omitidos; vr_log("  mundo sin pintar %.2f", (double)vr_omitidos / f); vr_omitidos = 0; { extern uint32_t vr_recortes; vr_log("  recortes %.1f", (double)vr_recortes / f); vr_recortes = 0; } vr_log("  grupos %.2f por fotograma: %.1f casillas delante, %.1f detras, %.2f ms esperando al juego\n", (double)vr_gr[0] / f, (double)vr_gr[1] / f, (double)vr_gr[2] / f, vr_gr[3] / 1000.0 / f); memset(vr_gr, 0, sizeof vr_gr); }
     clocks(); sube(); marcha(f, ms);
     { extern uint32_t vr_ops[16][2]; static const char *const O[] = {"", "soltar", "subir", "destino", "textura", "vista", "recorte", "raster", "mezcla", "muestreo", "topo", "borrar", "dibujar", "presentar", "cambios de destino", "dibujos lentos"};

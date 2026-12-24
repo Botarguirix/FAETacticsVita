@@ -135,3 +135,51 @@ uint64_t f_29c1ac0(uint32_t esp, uint32_t ecx, uint32_t edx) {  /* leer(instanci
     ST32(esp - 32u, LD32(esp + 16)); ST32(esp - 28u, p); ST32(esp - 24u, LD32(esp + 12));
     f_29980f0(esp - 36u, 0, 0); g_esp = esp + 4u; return 1;
 }
+/* --- ajustes de un efecto (shader_set_uniform_f) en nativo ---
+   Las casillas hacen ~1500 por fotograma dibujado. La original vacia lo pendiente, rehace el efecto si hace falta, convierte los valores
+   y los copia pasando por cuatro funciones; aqui es lo mismo de una vez. Ajustes en tabla, matrices o valores que no son reales: la original. */
+ORIG(29c3200); extern uint64_t f_2ab9b30(uint32_t, uint32_t, uint32_t), f_29c2a10(uint32_t, uint32_t, uint32_t);
+uint32_t aj_nativos, aj_raros; extern volatile int at_calma;  /* bit 0x100000: por la original, para medir */
+#define REAL(p) (!(LD32((p) + 0xcu) & 0xffffffu))
+uint64_t f_29c3200(uint32_t esp, uint32_t ecx, uint32_t edx) {  /* (cuantos, lista de valores): el primero es el ajuste */
+    const uint32_t n = LD32(esp + 4u), l = LD32(esp + 8u); float v[4]; uint32_t i;
+    if (n < 2u || n > 5u || at_calma >> 20 & 1) { aj_raros++; return orig_29c3200(esp, ecx, edx); }
+    for (i = 0; i < n; i++) if (!REAL(LD32(l + i * 4u))) { aj_raros++; return orig_29c3200(esp, ecx, edx); }
+    const double cual = LDD(LD32(l)); if (!(cual >= 0.0 && cual < 4096.0) || cual != (double)(uint32_t)cual) { aj_raros++; return orig_29c3200(esp, ecx, edx); }
+    for (i = 1; i < n; i++) v[i - 1u] = (float)LDD(LD32(l + i * 4u));
+    const uint32_t sp = ((esp - 0x100u) & ~15u) - 4u; GUARDA;
+    f_2ab9b30(sp, 0, 0); if (LD8(D(0x2f8eff8u)) == 1u) f_29c2a10(sp, 0, 0);
+    REPONE;
+    const uint32_t ef = LD32(D(0x2f8eff0u)); uint32_t k, t, a, dst, tam, sucio;
+    if (!ef || (int32_t)(k = LD32(ef + 0x64u)) < 0 || (int32_t)k >= (int32_t)LD32(D(0x31c2258u)) || !(t = LD32(LD32(D(0x31c225cu)) + k * 4u)) || (int32_t)(uint32_t)cual >= (int32_t)LD32(t + 0x24u)) { g_esp = esp + 4u; return 0; }
+    a = LD32(t + 0x28u) + (uint32_t)cual * 36u;
+    if (LD32(a + 0x18u) == 4u ? LD32(a + 0x1cu) == 4u && LD32(a + 0x14u) == 5u : LD32(a + 0x20u) != 0u && LD32(a + 0x1cu) == 1u) { aj_raros++; return orig_29c3200(esp, ecx, edx); }
+    dst = LD32(a + 4u); tam = LD32(a + 0x10u); if ((int32_t)tam < 0) { aj_raros++; return orig_29c3200(esp, ecx, edx); }
+    if (tam > (n - 1u) * 4u) tam = (n - 1u) * 4u;
+    sucio = LD32(t + 0x18u) + LD32(a + 8u) * 24u + 0x14u; aj_nativos++;
+#ifdef VARIABLES_PRUEBA
+    const uint64_t r = orig_29c3200(esp, ecx, edx); cuenta(memcmp(P(dst), v, tam) != 0 || LD8(sucio) != 1u, "ajuste de efecto");
+    if (aj_nativos % 100000u == 0) h2_log("ajustes de efecto: %u nativos, %u por la original\n", (unsigned)aj_nativos, (unsigned)aj_raros);
+    return r;
+#else
+    memcpy(P(dst), v, tam); ST8(sucio, 1u); g_esp = esp + 4u; return 1;
+#endif
+}
+/* copiar valores al ajuste de un efecto (tabla, cual, valores, bytes): aqui acaban tambien las matrices de cada cambio de efecto */
+ORIG(2abd880); uint32_t aj_copias;
+uint64_t f_2abd880(uint32_t esp, uint32_t ecx, uint32_t edx) {
+    const uint32_t t = LD32(esp + 4u), a = LD32(t + 0x28u) + LD32(esp + 8u) * 36u, s = LD32(esp + 12u), n = LD32(esp + 16u), col = LD32(a + 0x18u), d = LD32(a + 4u);
+    const int matriz = LD32(LD32(D(0x2f8eff0u)) + 8u) == 1u && col == 4u && LD32(a + 0x1cu) == 4u && LD32(a + 0x14u) == 5u; uint32_t m = LD32(a + 0x10u);
+    if (at_calma >> 20 & 1 || (int32_t)n < 0 || (int32_t)m < 0 || n > 512u || (col != 4u && LD32(a + 0x20u) && LD32(a + 0x1cu) == 1u)) return orig_2abd880(esp, ecx, edx);
+    const uint32_t sucio = LD32(t + 0x18u) + LD32(a + 8u) * 24u + 0x14u; if (m > n) m = n; if (matriz) m = n & ~63u;
+    float v[128]; const float *o = P(s); aj_copias++;
+    if (matriz) for (uint32_t k = 0; k < m / 4u; k += 16u) for (uint32_t i = 0; i < 4u; i++) for (uint32_t j = 0; j < 4u; j++) v[k + i * 4u + j] = o[k + j * 4u + i];
+    else memcpy(v, o, m);
+#ifdef VARIABLES_PRUEBA
+    const uint64_t r = orig_2abd880(esp, ecx, edx); cuenta(memcmp(P(d), v, m) != 0 || LD8(sucio) != 1u, matriz ? "matriz de efecto" : "copia de ajuste");
+    if (aj_copias % 200000u == 0) h2_log("copias de ajustes: %u nativas\n", (unsigned)aj_copias);
+    return r;
+#else
+    memcpy(P(d), v, m); ST8(sucio, 1u); g_esp = esp + 4u; return 1;
+#endif
+}
