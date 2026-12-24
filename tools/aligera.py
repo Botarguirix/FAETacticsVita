@@ -37,6 +37,68 @@ LINEAS = [x.split(":") for x in (open("work/h2/lineas").read() if os.path.exists
 # Que quita cada funcion de la pila al volver: si es siempre lo mismo, el guion no tiene que releer esp tras llamarla
 LLAMA = re.compile(r"\{ esp -= 4; (uint64_t r = f_([0-9a-f]+)\()esp(, ecx, edx\); eax = \(uint32_t\)r; edx = \(uint32_t\)\(r >> 32\);) esp = g_esp; \}")
 
+# --- "lista[i] comparada con un numero" (casi todas las condiciones de los guiones), de una vez ---
+# Los valores van en ca_ y cb_ (variables de C) y no por la pila; el area de argumentos es de quien recibe la llamada, nadie la relee
+U = r"\(uint32_t\)"
+NUM = re.compile(r"  \{ uint32_t a = LD32\(U\((\w+)\+0xcu\)\), b = 0xffffffu, r; r = a & b; zf = r == 0; \}\n  if \(zf\) goto (L\w+);\n((?:  \w+ = U\(\w+\);\n)?)"
+                 r"  ST32\(U\(esp\), \1\);\n  STD\(U\(esp\+(0x\w+)u\), vc_numero\(esp\)\);\n  (x\d)\.q\[0\] = LD64\(U\(esp\+\4u\)\); \5\.q\[1\] = 0;\n  goto (L\w+);\n(?:  ;\n)*"
+                 r"\2:;\n((?:  \w+ = U\(\w+\);\n)?)  \5\.q\[0\] = LD64\(U\(\1\)\); \5\.q\[1\] = 0;\n\6:;\n((?:  [^\n]*\n){1,8}?)"
+                 r"  \{ eax = (vc_lee\(ecx, esp\); esp \+= 4;|vc_escribe\(esp\);) \}\n".replace("U", U))
+COMP = "  { eax = vc_compara(esp); }\n"
+CORTA = re.compile(r":;$|goto |\bf_|\bvc_|yyvar|dispatch|return|esp = ")
+LIMPIA = re.compile(r"((?:  [^\n]*\n){2,6}?)  if \(!zf\) goto (L\w+);\n  eax = U\(esp\+(0x\w+)u\);\n  ST32\(U\(esp\), eax\);\n  \{ f_401070\(esp - 4u, ecx, edx\); \}\n(?=(?:  ;\n)*\2:;\n)".replace("U", U))
+VARN = re.compile(r"  (\w+) = U\(LD32\(U\((\w+)\)\)\);\n((?:  \w+ = [^\n]*\n)?)  ST32\(U\(esp\), (0x[0-9a-f]+u)\);\n((?:  \w+ = [^\n]*\n)?)  \{ eax = yyvar\(U\(\1\+0x4u\), ecx, LD32\(esp\), esp\); esp \+= 4; \}\n".replace("U", U))
+
+
+def junta(s):
+    """devuelve el texto con numeros, comparaciones y variables juntados, y cuantos de cada"""
+    n = [0, 0, 0, 0]; saltos = collections.Counter(re.findall(r"goto (L\w+)", s))
+
+    def num(m):
+        reg, l1, mv1, _, x, l2, mv2, medio, fn = m.groups()
+        if mv1 != mv2 or saltos[l1] != 1 or saltos[l2] != 1 or CORTA.search(medio.replace("esp = (uint32_t)(r)", "")) or "esp = " in medio: return m[0]
+        if mv1.startswith("  %s =" % reg): return m[0]
+        c = re.search(r"^  (eax|ecx|edx) = \(uint32_t\)\(CVTT\(%s\.d\[0\]\)\);\n" % x, medio, re.M)
+        if not c: return m[0]
+        st = "  ST32((uint32_t)(esp%s), %s);\n" % ("" if fn.startswith("vc_lee") else "+0x4u", c[1])
+        antes, resto = medio[:c.start()], medio[c.end():]
+        if resto.count(st) != 1 or x + "." in antes + resto: return m[0]
+        i = resto.index(st); a, b = resto[:i], resto[i + len(st):]
+        if re.search(r"\b%s\b" % c[1], a): return m[0]          # el indice se usa o se cambia antes de pasarlo
+        if re.search(r"\b%s\b" % c[1], b) and not re.match(r"(?:(?!\b%s\b)[^\n]*\n)*  %s = (?![^\n]*\b%s\b)" % (c[1], c[1], c[1]), b): return m[0]
+        n[0] += 1
+        return "  ca_ = %s;\n%s%s%s%s  { eax = %s }\n" % (reg, mv1, antes, a, b, "vc_lee2(ecx, ca_, esp);" if fn.startswith("vc_lee") else "vc_escribe2(ca_, esp);") + ("  esp += 4;\n" if fn.startswith("vc_lee") else "")
+    s = NUM.sub(num, s)
+    t = s.split(COMP); o = [t[0]]
+    for sig in t[1:]:
+        ant = o[-1]; L = ant.split("\n"); i = len(L) - 1  # L[-1] es ""
+        while i > 0 and not CORTA.search(L[i - 1]): i -= 1
+        w = L[i:-1]; k = {}
+        for j, l in enumerate(w):
+            for q, pat in (("e", r"  (x\d)\.q\[0\] = LD64\(D\(0x2efc440u\)\); \1\.q\[1\] = 0;"), ("m", r"  ST64\(\(uint32_t\)\(esp\+0x8u\), (x\d)\.q\[0\]\);"),
+                           ("b", r"  ST32\(\(uint32_t\)\(esp\+0x4u\), (\w+)\);"), ("a", r"  ST32\(\(uint32_t\)\(esp\), (\w+)\);")):
+                z = re.fullmatch(pat, l)
+                if z: k[q] = None if q in k else (j, z[1])
+        if len(k) != 4 or None in k.values() or k["e"][1] != k["m"][1] or sum(k["e"][1] + "." in l for l in w) != 2: o += [COMP, sig]; continue
+        r = k["b"][1]; T = None  # donde apunta el segundo valor: si es un numero fijo puesto aqui mismo, luego no hay nada que soltar
+        for l in w[:k["b"][0]]:
+            z = re.fullmatch(r"  %s = \(uint32_t\)\((.*)\);" % r, l)
+            if z: z = re.fullmatch(r"esp\+(0x\w+)u", z[1]); T = z and int(z[1], 16)
+        fijo = T is not None and [l for l in w if "(esp+0x%xu)" % (T + 12) in l] == ["  ST32((uint32_t)(esp+0x%xu), 0x0u);" % (T + 12)]
+        w[k["a"][0]] = "  ca_ = %s;" % k["a"][1]; w[k["b"][0]] = "  cb_ = %s;" % r; w[k["e"][0]] = w[k["m"][0]] = None
+        o[-1] = "\n".join(L[:i] + [l for l in w if l is not None] + [""]); n[1] += 1
+        if fijo:
+            z = LIMPIA.match(sig)
+            if z and int(z[3], 16) == T and not CORTA.search(z[1]) and "esp+0x%xu" % (T + 12) in z[1] and "ST" not in z[1]: sig = z[1] + sig[z.end():]; n[2] += 1
+        o += ["  { eax = vc_compara2(ca_, cb_, esp); }\n", sig]
+    s = "".join(o)
+
+    def varn(m):
+        if m[1] not in ("eax", "edx") or int(m[4][:-1], 16) >= 0x2000 or m[3].startswith("  %s =" % m[2]) or "esp" in m[3] + m[5] and "ST" in m[3] + m[5]: return m[0]
+        n[3] += 1; return "%s%s  { eax = yyvar2(ecx, %s, esp); esp += 4; }\n" % (m[3], m[5], m[4]) if not re.search(r"\b%s\b" % m[1], m[3] + m[5]) else m[0]
+    s = VARN.sub(varn, s)
+    return s.replace("  uint32_t U_;", "  uint32_t U_, ca_ = 0, cb_ = 0;"), n
+
 
 def vueltas(src):
     """{funcion: bytes que suma a esp al volver}, solo las que se sabe; se guarda en <src>/../vueltas.json"""
@@ -130,18 +192,20 @@ def main():
             if n is None or not 4 <= n <= 64: return m[0]
             d5 += 1; return "{ %sesp - 4u%s%s }" % (m[1], m[3], "" if n == 4 else " esp += %d;" % (n - 4))
         s = LLAMA.sub(llama, s)
+        if os.environ.get("JUNTA", "1") == "1": s, j = junta(s)
+        else: j = [0] * 4
         for i, x in enumerate(LINEAS):  # solo en el arnes: contar pasos por cada linea de esos guiones (h2_dif.c)
             if x[0] in d: s = re.sub(r"(  ST32\(\(uint32_t\)\(esp\+%su\), (0x[0-9a-f]+)u\);)" % x[1], r"  ln_pasa(%d, \2u);\1" % i, s)
         if LINEAS: s = s.replace('#include "protos.h"', '#include "protos.h"\nvoid ln_pasa(int, unsigned);', 1)
         s = s.replace('#include "protos.h"', '#include "protos.h"\n#include "comun/varcache.h"', 1)
         p = os.path.join(out, f)
         if not os.path.exists(p) or open(p).read() != s: open(p, "w", newline="\n").write(s)
-        return f[:-2], n, k[0], d2, d3, d4, d5
+        return f[:-2], n, k[0], d2, d3, d4, d5, j
     with ThreadPoolExecutor(8) as ex: R = [r for r in ex.map(one, sorted(x for x in os.listdir(src) if x.endswith(".c"))) if r]
     keep = {r[0] for r in R}
     for f in os.listdir(out):  # restos de una lista anterior
         if f.endswith((".c", ".o")) and f[:-2] not in keep: os.remove(os.path.join(out, f))
-    print(f"aligera: {len(R)} archivos, {sum(r[1] for r in R)} lecturas de variables, {sum(r[2] for r in R)} llamadas sin copiar registros, {sum(r[3] for r in R)} casos comunes dentro, {sum(r[4] for r in R)} tablas vacias, {sum(r[5] for r in R)} valores vaciados en una llamada, {sum(r[6] for r in R)} llamadas sin releer la pila", file=sys.stderr)
+    print(f"aligera: {len(R)} archivos, {sum(r[1] for r in R)} lecturas de variables, {sum(r[2] for r in R)} llamadas sin copiar registros, {sum(r[3] for r in R)} casos comunes dentro, {sum(r[4] for r in R)} tablas vacias, {sum(r[5] for r in R)} valores vaciados en una llamada, {sum(r[6] for r in R)} llamadas sin releer la pila; juntados: " + ", ".join("%d %s" % (sum(r[7][i] for r in R), q) for i, q in enumerate(("elementos", "comparaciones", "sin limpiar", "variables"))), file=sys.stderr)
     print("\n".join(sorted(keep)))
 
 

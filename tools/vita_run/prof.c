@@ -63,7 +63,15 @@ static void pc_guarda(uint32_t f) {
 #define PRUEBA_VIVO
 #ifdef PRUEBA_VIVO
 #include <psp2/io/fcntl.h>
+static void recorrido_vivo(void) {  /* imports_ext.c: recorrido */
+    extern char vr_rec[4096]; extern volatile int vr_rec_n; static char b[4096]; int n = 0;
+    const SceUID f = sceIoOpen("ux0:data/faetactics/recorrido.txt", SCE_O_RDONLY, 0); if (f < 0) return;
+    memset(b, 0, sizeof b); sceIoRead(f, b, sizeof b - 1); sceIoClose(f);
+    static int visto = -1; if (sscanf(b, "%d", &n) != 1) return; if (visto < 0) { visto = n; return; }  /* el que ya estaba al arrancar no se pulsa */
+    if (n != visto) { visto = n; memcpy(vr_rec, b, sizeof b); vr_rec_n = n; }
+}
 static void prueba_vivo(void) {
+    recorrido_vivo();
     extern volatile int at_calma, vr_grupo, vr_omite; extern volatile uint32_t at_dibujo; char b[64] = ""; int c, g, o, d;
     const SceUID f = sceIoOpen("ux0:data/faetactics/prueba.txt", SCE_O_RDONLY, 0); if (f < 0) return;
     sceIoRead(f, b, sizeof b - 1); sceIoClose(f);

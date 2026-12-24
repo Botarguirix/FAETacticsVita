@@ -40,6 +40,7 @@ void vc_igual(int mal, const char *que);
 uint32_t yyvar(uint32_t vt4, uint32_t self, uint32_t id, uint32_t esp), vc_lee(uint32_t ecx, uint32_t esp), vc_escribe(uint32_t esp), vc_compara(uint32_t esp);
 double vc_numero(uint32_t esp);
 void vc_vacia(uint32_t v, uint32_t esp);
+uint32_t yyvar2(uint32_t self, uint32_t id, uint32_t esp), vc_lee2(uint32_t v, uint32_t i, uint32_t esp), vc_escribe2(uint32_t i, uint32_t esp), vc_compara2(uint32_t a, uint32_t b, uint32_t esp);
 #endif
 #ifdef X86_TRACE_ON  /* arnes: avisa si alguna vez la tabla directa no esta vacia */
 void vc_contabla(uint32_t t);
@@ -85,6 +86,22 @@ VC_IN uint32_t yyvar(uint32_t vt4, uint32_t self, uint32_t id, uint32_t esp) {
 }
 #endif
 
+#if defined VC_AQUI && defined __vita__ && !defined VC_BANCO
+__attribute__((naked)) uint32_t yyvar2(uint32_t self, uint32_t id, uint32_t esp) {  /* r0 self, r1 id, r2 esp */
+    __asm__ volatile(
+        "movw r3, #0xca6b\n movt r3, #0x85eb\n mul r3, r0, r3\n"
+        "movw ip, #:lower16:vc\n movt ip, #:upper16:vc\n"
+        "add r3, r1, r3, lsr #17\n ubfx r3, r3, #0, #15\n add ip, ip, r3, lsl #4\n"
+        "ldr r3, [ip]\n cmp r3, r0\n bne 1f\n"
+        "movw r3, #:lower16:vc_clave\n movt r3, #:upper16:vc_clave\n ldr r3, [r3]\n orr r1, r1, r3\n"
+        "ldr r3, [ip, #4]\n cmp r3, r1\n bne 1f\n"
+        "ldr r0, [ip, #8]\n bx lr\n"
+        "1: ubfx r1, r1, #0, #13\n str r1, [r2]\n mov r3, r2\n mov r1, r0\n ldr r0, [r0]\n adds r0, r0, #4\n b.w vc_lento\n");  /* (vt4, self, nada, esp) */
+}
+#else
+VC_IN uint32_t yyvar2(uint32_t self, uint32_t id, uint32_t esp) { ST32(esp, id); return yyvar(LD32(self) + 4u, self, id, esp); }
+#endif
+
 static inline __attribute__((always_inline)) uint32_t vc_hueco(uint32_t a, uint32_t i) {  /* elemento i de la fila 0, o 0 */
     if (i < 32000u && (int32_t)LD32(a + 0x10u) > 0) { const uint32_t r = LD32(a + 4u); if ((int32_t)i < (int32_t)LD32(r)) return LD32(r + 4u) + i * 16u; }
     return 0u;
@@ -122,6 +139,31 @@ VC_IN double vc_numero(uint32_t esp) {  /* f_2998c70, ya fuera de la pila de la 
     const uint32_t v = LD32(esp);
     if (__builtin_expect(!VC_KIND(v), 1)) return LDD(v);
     f_2998c70(esp - 4u, 0, 0); const double r = ST(0); FPOP(); return r;
+}
+/* Los de tools/aligera.py (junta): lo mismo, con los valores en registros. Lo raro se pone en la pila como antes y sigue el camino de siempre */
+VC_IN uint32_t vc_lee2(uint32_t v, uint32_t i, uint32_t esp) {  /* lista v, elemento el numero que hay en i */
+#if defined __vita__ && !defined VARIABLES_PRUEBA
+    if (__builtin_expect(!VC_KIND(i) && VC_KIND(v) == 2u, 1)) {
+        const double d = VC_D(i); const uint32_t a = LD32(v);
+        if (d >= 0.0 && d < 32000.0 && a && LD32(a + 8u)) { const uint32_t p = vc_hueco(a, (uint32_t)(int32_t)d); if (__builtin_expect(p != 0u, 1)) return p; }
+    }
+#endif
+    ST32(esp, i); const uint32_t n = (uint32_t)CVTT(__builtin_expect(!VC_KIND(i), 1) ? VC_D(i) : vc_numero(esp));
+    ST32(esp, n); return vc_lee(v, esp);
+}
+VC_IN uint32_t vc_escribe2(uint32_t i, uint32_t esp) {  /* la lista, en [esp] */
+    if (__builtin_expect(!VC_KIND(i), 1)) ST32(esp + 4u, (uint32_t)CVTT(VC_D(i)));
+    else { const uint32_t v = LD32(esp); ST32(esp, i); const uint32_t n = (uint32_t)CVTT(vc_numero(esp)); ST32(esp, v); ST32(esp + 4u, n); }
+    return vc_escribe(esp);
+}
+VC_IN uint32_t vc_compara2(uint32_t a, uint32_t b, uint32_t esp) {  /* el margen es siempre el del motor (0x2efc440) */
+#if defined __vita__ && !defined VARIABLES_PRUEBA
+    if (__builtin_expect(!(VC_KIND(a) | VC_KIND(b)), 1)) {
+        const double d = VC_D(a) - VC_D(b), m = VC_D(D(0x2efc440u)); if (__builtin_fabs(d) <= m) return 0u;
+        if (__builtin_expect(__builtin_fabs(d) <= 1.7976931348623157e308, 1)) return d < 0.0 ? 0xffffffffu : 1u;
+    }
+#endif
+    ST32(esp, a); ST32(esp + 4u, b); ST64(esp + 8u, LD64(D(0x2efc440u))); return vc_compara(esp);
 }
 uint64_t f_401070(uint32_t, uint32_t, uint32_t);
 VC_IN void vc_vacia(uint32_t v, uint32_t esp) {  /* soltar un valor temporal y dejarlo indefinido */

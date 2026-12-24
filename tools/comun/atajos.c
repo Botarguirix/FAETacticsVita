@@ -111,7 +111,7 @@ static float vr_mueve[2];
 long h2_frame(void);
 static void vr_graba(int c, int si) { (void)c; (void)si; }
 static void vr_repite(int c) { (void)c; }
-static int vr_grabado(int c) { (void)c; return (h2_frame() + 3) % 300 > 6; }
+static int vr_grabado(int c) { static long cada; if (!cada) { const char *e = getenv("H2_DUMP"); cada = e && atol(e) > 9 ? atol(e) : 300; } (void)c; return (h2_frame() + 3) % cada > 6; }  /* completo alrededor de cada fotograma que se guarda */
 #endif
 uint32_t pn_rep; extern volatile int at_calma;
 /* color, opacidad, letra y alineacion quedan puestos al acabar: al repetir tambien */
@@ -156,9 +156,16 @@ static int camara_movida(uint32_t esp, float *d) {
     d[0] = x * ahora[16] + y * ahora[20]; d[1] = x * ahora[17] + y * ahora[21];
     return d[0] > -0.25f && d[0] < 0.25f && d[1] > -0.25f && d[1] < 0.25f;  /* un salto grande se redibuja */
 }
+/* 0x4000000: 1 de cada 5, o hasta 7 si el paso ya va cargado; pero 1 o 2 pasos despues de cambiar el cursor de casilla se redibuja, para que se vea ya en la nueva */
+static int basta_mover(void) {
+    extern uint32_t ca_casilla; int ca_lleno(void); static uint32_t visto; if (!(at_calma >> 26 & 1)) return seguidos >= at_mueve - 1;
+    const uint32_t hace = at_paso - ca_casilla;
+    if (visto != ca_casilla && hace >= 1u && (hace > 2u || !ca_lleno())) { visto = ca_casilla; return 1; }
+    return seguidos >= (ca_lleno() ? 6 : 4);
+}
 static int desplaza(uint32_t esp) {
     float d[2];
-    if (!(at_calma >> 19 & 1) || seguidos >= at_mueve - 1 || !hay_lapiz[1] || !vr_grabado(1) || !camara_movida(esp, d)) return 0;
+    if (!(at_calma >> 19 & 1) || basta_mover() || !hay_lapiz[1] || !vr_grabado(1) || !camara_movida(esp, d)) return 0;
     at_camara = at_paso; vr_mueve[0] = d[0]; vr_mueve[1] = d[1]; vacia(esp); vr_repite(1); vr_mueve[0] = vr_mueve[1] = 0.0f; lapices(1, esp, 1);
     seguidos++; pn_movidos++;
 #ifndef __vita__
