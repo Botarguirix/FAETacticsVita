@@ -214,7 +214,7 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
 - v61-v64 (24-12), bloqueo a 30 pedido por el usuario ("por debajo de 50 bloquealo en 30 como en valdis"), en "AUTOMATICO 60-30" (de fabrica):
   ✅ (.74, v64) si dos tramos de 30 pasos pasan de 20 ms queda en 30 dibujos y 60 pasos; vuelve a 60 tras 1,5 s sin cruceta ni palancas (minimo 3 s en 30).
   ✅ Mapa de combate: 60/60 en reposo; moviendo el cursor, 60 pasos y 30 dibujos. RAM libre ~129 MiB, CDRAM libre minima 2277 KiB `[VMEM-bound]`, audio 115 us.
-  🖥️ v65: la espera se duplica si recae antes de 6 s (en v64 eran 2 s y nunca se duplicaba). Compilada, sin probar en la Vita.
+  ✅ (.74, v65) la espera se duplica si recae antes de 6 s (3, 6 y 12 s en un recorrido con pausas de 4 s) y en reposo vuelve a 60/60.
   ⬜ Turnos enemigos, ataques y animaciones largas sin tocar el mando: pueden alternar 30 y 60.
   ⬜ El cartel "Hold X to Continue" a veces necesita una tercera pulsacion (visto en v61 y v63; causa sin averiguar).
   Cuidado: las medidas "automaticas" de v62-v64 antes de las 17:20 fueron a 30 fijos: el agente da por hecha una subida con el mismo archivo
