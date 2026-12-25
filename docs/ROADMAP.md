@@ -8,10 +8,10 @@
 | 1. Juego traducido, corre en el PC | 🖥️ salvo terminar un combate |
 | 2. Archivos originales de Steam, sin convertir en el PC | ✅ la Vita prepara las texturas sola, una vez |
 | 3. Arranca en la Vita: título, menús, MODS, botones, letras | ✅ |
-| 4. Primer combate en la Vita | ✅ se ve; ⬜ terminarlo |
-| 5. 60 fps en combate en reposo | ✅ 18 → 60 pasos por segundo en «Confirm Action» (v39); ✅ con el cursor quieto en el mapa, 58-61 (17,0 ms, v48); ⬜ moviendo el cursor, ~29-35 (28-34 ms, v48) |
-| 6. 60 fps moviendo el cursor | ⬜ 35-41 con pulsaciones sueltas (v39); 22-26 con una cada 0,33 s (v41, 38-45 ms) |
-| 7. Ataques, enemigos, muertes y final de combate | ⬜ sin medir |
+| 4. Primer combate en la Vita | ✅ se ve; 🖥️ terminarlo (derrota); ⬜ terminarlo en la Vita |
+| 5. 60 fps en combate en reposo | ✅ 60 con el cursor quieto en el mapa (v65) |
+| 6. Moviendo el cursor | ✅ 30 fijos con la lógica a 60 cuando no se sostienen 50 (v65); ⬜ 60 |
+| 7. Ataques, enemigos, muertes y final de combate | 🖥️ completo en el PC; ✅ turno enemigo visto en la Vita (🔴 lento); ⬜ ataques, bajas y derrota en la Vita |
 | 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
 
 **Corregido en la v39 (estaba desde la v29)**: al mover el cursor, alguna casilla salia con la mitad de abajo negra, solo en la Vita. Cada casilla es un dibujo con dos piezas encimadas (pared y tapa) y `grupo()` les daba la misma profundidad; ahora cada pieza lleva la suya (`zk`). ✅ 6 capturas sin fallo en las mismas casillas.
@@ -215,7 +215,17 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   ✅ (.74, v64) si dos tramos de 30 pasos pasan de 20 ms queda en 30 dibujos y 60 pasos; vuelve a 60 tras 1,5 s sin cruceta ni palancas (minimo 3 s en 30).
   ✅ Mapa de combate: 60/60 en reposo; moviendo el cursor, 60 pasos y 30 dibujos. RAM libre ~129 MiB, CDRAM libre minima 2277 KiB `[VMEM-bound]`, audio 115 us.
   ✅ (.74, v65) la espera se duplica si recae antes de 6 s (3, 6 y 12 s en un recorrido con pausas de 4 s) y en reposo vuelve a 60/60.
-  ⬜ Turnos enemigos, ataques y animaciones largas sin tocar el mando: pueden alternar 30 y 60.
+  🔴 Turno enemigo (.74, v65, 24-12): la pantalla baja a 14-33 fps y el juego va a camara lenta, a 26-44 pasos por segundo en vez de 60
+  `[CPU-bound]`. El bloqueo a 30 no basta: la logica cuesta 28-39 ms por fotograma dibujado. Con la calma apagada es peor (38-57 ms).
+  Muestras (v66p, ventana peor, 38 ms): propio 17,9 (calma 3,5, yyvar2 3,2, vc_compara2 2,2), motor 11,6, guiones 6,9.
+  El arnes de PC reproduce este turno con `PADF=pad_ene.txt` (`work/hasta5.sh`). Lo que mas impide el atajo de calma ahi es el limite
+  "no pasar de lo visto" en contadores de paso fijo.
+  - Descartado (v67): dar 8 pasos de margen a los contadores con decimales. En todos los eventos atasca el turno (visto en el PC); solo en el
+    terreno va bien pero en la Vita no gana nada (logica 24-47 ms). Copia en `work/v67_margen_terreno.patch`.
+  🖥️ (24/25-12) Combate entero en el PC con la calma puesta (`work/bot_gen.py 4`): ataques, heridos, retiradas, subidas de nivel, caidas,
+  pantalla DEFEAT y batalla nueva, sin excepciones. El guion lleva azar: no sale igual cada vez.
+  ⬜ En la Vita: el mismo guion como `recorrido` se atasco las tres veces en la ronda 1 con el cursor suelto (causa sin averiguar; el juego no
+  se cayo en ~40 min). Falta jugar un combate a mano en la consola hasta el final.
   ⬜ El cartel "Hold X to Continue" a veces necesita una tercera pulsacion (visto en v61 y v63; causa sin averiguar).
   Cuidado: las medidas "automaticas" de v62-v64 antes de las 17:20 fueron a 30 fijos: el agente da por hecha una subida con el mismo archivo
   de origen y destino. Para repetirla hay que usar otro nombre de origen. La .74 queda con la opcion en automatico (antes "60").
