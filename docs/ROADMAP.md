@@ -222,6 +222,8 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
   "no pasar de lo visto" en contadores de paso fijo.
   - Descartado (v67): dar 8 pasos de margen a los contadores con decimales. En todos los eventos atasca el turno (visto en el PC); solo en el
     terreno va bien pero en la Vita no gana nada (logica 24-47 ms). Copia en `work/v67_margen_terreno.patch`.
+  - Descartado (25-12): rehacer unidades y terreno la mitad de veces. En el turno enemigo del PC (fotogramas 6400-7300) se rehacen enteros el
+    60-100 % con o sin el cambio; solo ahorra en las esperas. Copia en `work/unidades_lentas.patch`.
   🖥️ (24/25-12) Combate entero en el PC con la calma puesta (`work/bot_gen.py 4`): ataques, heridos, retiradas, subidas de nivel, caidas,
   pantalla DEFEAT y batalla nueva, sin excepciones. El guion lleva azar: no sale igual cada vez.
   ⬜ En la Vita: el mismo guion como `recorrido` se atasco las tres veces en la ronda 1 con el cursor suelto (causa sin averiguar; el juego no
