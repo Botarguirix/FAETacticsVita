@@ -4,7 +4,7 @@
 
 Port no oficial de **Fae Tactics** (Steam) para PS Vita, hecho con ayuda de una IA (Claude).
 
-> **Estado: experimental.** En el PC y en el emulador Vita3K arranca, carga partidas y entra en combate, pero en el emulador el combate va lento (unos 13–24 FPS). **Aún no se ha probado en ninguna PS Vita**: no se sabe si arranca ni a cuántos FPS va. Lista completa en la [hoja de ruta](docs/ROADMAP.md).
+> **Estado: experimental (prealpha).** En una PS Vita arranca, carga una partida y entra en combate. En reposo va a 60 FPS; al mover el cursor se fija en 30; en el turno enemigo baja a 14–33 y el juego va a cámara lenta. **Aún no se ha terminado un combate en la consola** ni se ha probado guardar o el sonido. Lista completa en la [hoja de ruta](docs/ROADMAP.md).
 > Aquí **no hay nada del juego**: ni datos, ni código traducido, ni VPK. Hace falta tu copia de Steam (App ID 995980, build 6640916).
 
 ## Cómo funciona
@@ -63,7 +63,7 @@ Proyecto de aficionados sin relación con Endlessfluff Games ni Humble Games. Fa
 ## English
 Unofficial **Fae Tactics** (Steam) port for PS Vita, made with the help of an AI (Claude).
 
-> **Status: experimental.** On PC and in the Vita3K emulator it boots, loads saves and enters battles, but battles run slowly in the emulator (about 13–24 FPS). **It has not been tested on any PS Vita yet**: whether it boots, and at what frame rate, is unknown.
+> **Status: experimental (pre-alpha).** On a PS Vita it boots, loads a save and enters battle. 60 FPS while idle; locked to 30 while moving the cursor; the enemy turn drops to 14–33 FPS and the game runs in slow motion. **No battle has been finished on the console yet**, and saving and audio are untested. Full list in the [roadmap](docs/ROADMAP.md) (Spanish).
 > **Nothing from the game is included**: no data, no translated code, no VPK. You need your own Steam copy (App ID 995980, build 6640916).
 
 **How it works.** The game is a GameMaker title compiled to native Windows code (YYC). These tools translate that x86 code to C on your PC, build it for the Vita and link it with a layer that replaces Windows, Direct3D 11 and audio. The resulting VPK is **personal**: it contains code derived from the game and must not be shared. Game files are copied **unmodified** from Steam; the Vita reads the original 983 MiB `data.win` in place and builds a texture cache (~115 MiB) on first run.
