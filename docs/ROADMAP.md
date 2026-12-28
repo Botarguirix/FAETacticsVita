@@ -50,6 +50,14 @@ Las secciones 1 a 5 son de antes de la primera prueba en consola; lo visto en la
 - 🖥️ VPK personal de 30 MiB: se instala y arranca en Vita3K, carga una partida y llega al combate.
 - Memoria: código 77 MiB; el heap del juego usa 17 MiB dentro del hueco del `.exe`; atlas de texturas 64 MiB de VRAM. ⬜ Medir en la consola.
 
+**Reglas nuevas de VitaComun (28-12)**: guias 35 y 36 (en GitHub, `Botarguirix/VitaComun4Claude`; la copia local va atrasada). Cada release lleva
+la herramienta para que cada persona haga su VPK personal (adjunta) y el README lo explica. Aqui **no puede haber VPK publico** (lleva codigo
+traducido del juego): solo la herramienta, y se dice en las notas.
+- 🖥️ Herramienta de un solo paso: `python tools/vpk_personal.py "<carpeta del juego>"` (comprueba SHA-256, traduce, compila en `build/personal/`,
+  `--imagenes` para la LiveArea, dice que lleva el VPK). Ejecutada entera desde cero el 28-12: VPK de 27 MiB en 137 min (4 procesos).
+  ⬜ Ese VPK no se ha instalado en una Vita.
+- ✅ Adjunta al release v0.0.3 (zip con la herramienta y el codigo, sin VPK) y explicada en el README.
+
 ## Rendimiento: el riesgo principal
 Medido **en el emulador**, que no equivale a una Vita:
 - 🖥️ Título y menús: 60 FPS.
