@@ -98,9 +98,18 @@ static void com_init(void) {
     }
     vr_log("COM nulo: %d interfaces, %d metodos\n", com_niface, com_nslot);
 }
+static comobj *OBJ(uint32_t a);
+static uint32_t vivos[256];  /* objetos sin soltar de cada interfaz: si uno se dispara, es una fuga (asi se llenaban los 128 MiB) */
 static uint32_t obj_new(int iface, uint32_t parent) {
+    /* dispositivo, adaptador, pantalla y fabrica DXGI: en Windows son siempre el mismo objeto. El juego los pide en cada fotograma y
+       dos no los suelta nunca: creando uno nuevo cada vez se llenaba la memoria */
+    static uint32_t unico[256]; const char *nom = com_ifaces[iface].name;
+    const int uno = iface < 256 && !strncmp(nom, "IDXGI", 5) && !strstr(nom, "SwapChain");
+    if (uno && unico[iface]) { OBJ(unico[iface])->refs++; return unico[iface]; }
+    if (iface < 256 && ++vivos[iface] % 2000u == 0) vr_log("  [RAM-bound] COM: %u objetos %s sin soltar\n", (unsigned)vivos[iface], com_ifaces[iface].name);
     comobj *o = calloc(1, sizeof *o);
     o->vtbl = W32(vtbls[iface]); o->refs = 1; o->iface = iface; o->parent = parent;
+    if (uno) unico[iface] = W32(o);
     return W32(o);
 }
 static comobj *OBJ(uint32_t a) { return (comobj *)P(a); }
@@ -115,6 +124,7 @@ static void obj_destroy(uint32_t a) {
     if (cx.vb == a) cx.vb = 0;
     for (int i = 0; i < 2; i++) if (cx.vcb[i] == a) cx.vcb[i] = 0;
     if (cx.pcb == a) cx.pcb = 0;
+    if (o->iface < 256) vivos[o->iface]--;
     free(o);
     if (res) obj_release(res);
 }

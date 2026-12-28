@@ -42,8 +42,14 @@ ALIG=$AL bash "$REPO/tools/engine_over.sh" "arm-vita-eabi-gcc $AO -mcpu=cortex-a
 # final el resto. Con 78 MB de codigo, en el orden de siempre muchas de esas llamadas daban un salto intermedio y caian en paginas lejanas
 awk -v A="$AL/" -v V="$W/over/" '{b=$0;sub(/.*\//,"",b);c=index($0,A)==1||index($0,V)==1?0:b~/^t/?1:2;print c"\t"NR"\t"$0}' "$W/objs.txt" | sort -n -k1,1 -k2,2 | cut -f3 > "$W/objs2.txt"
 [ "$(wc -l < "$W/objs2.txt")" = "$(wc -l < "$W/objs.txt")" ] && mv "$W/objs2.txt" "$W/objs.txt"
+# MEMDBG=1: VPK para buscar fugas de memoria (memdbg.c)
+WRAP=
+if [ -n "${MEMDBG:-}" ]; then
+  arm-vita-eabi-gcc $CF -Wall -c "$REPO/tools/vita_run/memdbg.c" -o "$W/memdbg.o"; IMPS="$IMPS $W/memdbg.o"
+  WRAP=,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=memalign,--wrap=free
+fi
 enlaza() {
-arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget -o "$W/fae_run.elf" "$W/main.o" $HUECO $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
+arm-vita-eabi-gcc -L"$RV/vitaGL" -Wl,-q,--wrap=sceGxmBeginScene,--wrap=sceGxmCreateRenderTarget$WRAP -o "$W/fae_run.elf" "$W/main.o" $HUECO $IMPS "$W/imgload.o" "$W/dispatch.o" @"$W/objs.txt" \
     -lvitaGL -lz -lSceAudio_stub -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lScePvf_stub \
     -lSceLibKernel_stub -lSceKernelThreadMgr_stub -lSceSysmem_stub -lSceIofilemgr_stub -lstdc++ -lm 2>&1 | grep -v "^$" | head -20

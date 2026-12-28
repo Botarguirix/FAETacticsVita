@@ -11,7 +11,7 @@
 | 4. Primer combate en la Vita | ✅ se ve; 🖥️ terminarlo (derrota); ⬜ terminarlo en la Vita |
 | 5. 60 fps en combate en reposo | ✅ 60 con el cursor quieto en el mapa (v65) |
 | 6. Moviendo el cursor | ✅ 30 fijos con la lógica a 60 cuando no se sostienen 50 (v65); ⬜ 60 |
-| 7. Ataques, enemigos, muertes y final de combate | 🖥️ completo en el PC; ✅ turno enemigo visto en la Vita (🔴 lento); ⬜ ataques, bajas y derrota en la Vita |
+| 7. Ataques, enemigos, muertes y final de combate | 🖥️ completo en el PC; ✅ turnos enemigos y heridos en la Vita (hasta la ronda 5); ✅ fuga de memoria arreglada (v68); ⬜ terminar el combate |
 | 8. Sonido escuchado, guardar en la consola, idiomas, tiendas, jefes | ⬜ |
 
 **Corregido en la v39 (estaba desde la v29)**: al mover el cursor, alguna casilla salia con la mitad de abajo negra, solo en la Vita. Cada casilla es un dibujo con dos piezas encimadas (pared y tapa) y `grupo()` les daba la misma profundidad; ahora cada pieza lleva la suya (`zk`). ✅ 6 capturas sin fallo en las mismas casillas.
@@ -226,6 +226,12 @@ Para retomar, sin permisos del agente: en VitaShell instalar `ux0:data/faetactic
     60-100 % con o sin el cambio; solo ahorra en las esperas. Copia en `work/unidades_lentas.patch`.
   🖥️ (24/25-12) Combate entero en el PC con la calma puesta (`work/bot_gen.py 4`): ataques, heridos, retiradas, subidas de nivel, caidas,
   pantalla DEFEAT y batalla nueva, sin excepciones. El guion lleva azar: no sale igual cada vez.
+  ✅ **Fuga de memoria arreglada (v68, .79, 28-12)**: el juego se caia tras ~40 min (`[RAM-bound]`, newlib 128 MiB lleno). En cada fotograma pide la
+  pantalla, el dispositivo y el adaptador de graficos (DXGI) y `com.c` creaba un objeto nuevo cada vez (356 B; dos no los suelta nunca). Ahora es
+  uno solo de cada, como en Windows. Quieto en el mapa: fija en 63 MiB del minuto 3,5 al 10 (antes +1,4 MiB por minuto). ⬜ Sesion larga de juego.
+  Para buscar fugas: `MEMDBG=1 bash tools/vita_run/build.sh` (`memdbg.c`: quien pide memoria, cada 30 s en `run.txt`); y `com.c` avisa si
+  algun tipo de objeto se acumula.
+  Combate jugado mirando la pantalla (`work/j.sh`): 5-6 rondas, enemigos, Chico herido y su dialogo; ahi se quedo congelado.
   ⬜ En la Vita: el mismo guion como `recorrido` se atasco las tres veces en la ronda 1 con el cursor suelto (causa sin averiguar; el juego no
   se cayo en ~40 min). Falta jugar un combate a mano en la consola hasta el final.
   ⬜ El cartel "Hold X to Continue" a veces necesita una tercera pulsacion (visto en v61 y v63; causa sin averiguar).
